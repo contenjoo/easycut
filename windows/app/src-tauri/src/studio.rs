@@ -627,6 +627,14 @@ mod tests {
         }
     }
 
+    struct FixtureChild(Child);
+    impl Drop for FixtureChild {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
     // A read-only RTMP handshake uses no account, stream key or broadcast.
     fn probe_rtmps(ffmpeg: &std::path::Path, url: &tauri::Url) -> String {
         let output = tools::command(ffmpeg)
@@ -653,9 +661,8 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires FFmpeg, OpenSSL and permission to listen on localhost"]
+    #[ignore = "requires FFmpeg, Node.js, OpenSSL and permission to listen on localhost"]
     fn bundled_ffmpeg_rejects_untrusted_rtmps_before_handshake() {
-        use std::net::{TcpListener, TcpStream};
         use std::time::{Duration, Instant};
         let openssl = tools::find_tool("openssl")
             .or_else(|| {
@@ -690,38 +697,52 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&generate.stderr)
         );
-        let addr = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap();
-        let mut server = tools::command(&openssl)
+        // Let the TLS listener bind its own ephemeral port, then publish it only
+        // when listening. No port reservation/rebind or probe connection is needed.
+        let script = r#"
+            const fs = require('node:fs');
+            const tls = require('node:tls');
+            const server = tls.createServer({key:fs.readFileSync('key.pem'),cert:fs.readFileSync('cert.pem')},
+                socket => socket.destroy());
+            server.listen(0, '127.0.0.1', () => {
+                fs.writeFileSync('port.tmp', String(server.address().port));
+                fs.renameSync('port.tmp', 'port');
+            });
+        "#;
+        let log_path = dir.path().join("tls-fixture.log");
+        let mut server = FixtureChild(
+            tools::command(
+                &tools::find_tool("node").expect("Node.js is required for the TLS fixture"),
+            )
             .current_dir(dir.path())
-            .args([
-                "s_server",
-                "-quiet",
-                "-www",
-                "-accept",
-                &addr.to_string(),
-                "-cert",
-                "cert.pem",
-                "-key",
-                "key.pem",
-            ])
+            .args(["-e", script])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(std::fs::File::create(&log_path).unwrap())
             .spawn()
-            .unwrap();
-        let ready = Instant::now() + Duration::from_secs(5);
-        while TcpStream::connect(addr).is_err() {
-            if Instant::now() > ready || server.try_wait().unwrap().is_some() {
-                let _ = server.kill();
-                let _ = server.wait();
-                panic!("Local TLS fixture did not start");
+            .expect("start loopback TLS fixture"),
+        );
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let port = loop {
+            if let Some(status) = server.0.try_wait().unwrap() {
+                panic!(
+                    "TLS fixture exited before listening ({status}): {}",
+                    std::fs::read_to_string(&log_path).unwrap()
+                );
             }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let url = tauri::Url::parse(&format!("rtmps://{addr}/live")).unwrap();
+            if let Ok(port) = std::fs::read_to_string(dir.path().join("port")) {
+                break port
+                    .parse::<u16>()
+                    .expect("TLS fixture wrote an invalid port");
+            }
+            assert!(
+                Instant::now() < deadline,
+                "TLS fixture timed out before listening: {}",
+                std::fs::read_to_string(&log_path).unwrap()
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        };
+        let url = tauri::Url::parse(&format!("rtmps://127.0.0.1:{port}/live")).unwrap();
         // This is an FLV output, as in the real encoder. FFmpeg must refuse the
         // untrusted peer before sending an RTMP handshake or publishing any data.
         let output = tools::command(&tools::find_tool("ffmpeg").unwrap())
@@ -746,8 +767,7 @@ mod tests {
             .output()
             .unwrap();
         let log = String::from_utf8_lossy(&output.stderr);
-        let _ = server.kill();
-        let _ = server.wait();
+        drop(server);
         let diagnostic = log.to_ascii_lowercase();
         assert!(
             diagnostic.contains("certificate")
@@ -880,14 +900,7 @@ mod tests {
         let relay = TcpListener::bind("127.0.0.1:0").unwrap();
         let url =
             tauri::Url::parse(&format!("rtmp://{}/live2", relay.local_addr().unwrap())).unwrap();
-        struct Receiver(Child);
-        impl Drop for Receiver {
-            fn drop(&mut self) {
-                let _ = self.0.kill();
-                let _ = self.0.wait();
-            }
-        }
-        let mut receiver = Receiver(
+        let mut receiver = FixtureChild(
             tools::command(&ffmpeg)
                 .args([
                     "-nostdin",
