@@ -1,0 +1,22 @@
+EasyCut for macOS distributes the following standalone media tools and model.
+
+yt-dlp 2026.11.23 (official macOS PyInstaller executable, GPL-3.0-or-later)
+Binary, checksums, and corresponding release sources:
+https://github.com/yt-dlp/yt-dlp/releases/tag/2026.11.23
+https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp.tar.gz
+Build recipes and dependency versions:
+https://github.com/yt-dlp/yt-dlp/tree/2026.11.23
+Dependency source locations, component licenses and upstream source contact are
+included in yt-dlp-third-party.txt. The yt-dlp source itself is under the Unlicense.
+
+OpenAI Whisper multilingual base model (MIT)
+https://github.com/openai/whisper
+The ggml conversion for whisper.cpp comes from this pinned revision:
+https://huggingface.co/ggerganov/whisper.cpp/blob/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin
+SHA-256: 60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe
+
+whisper.cpp v1.9.4 (MIT)
+https://github.com/ggml-org/whisper.cpp/tree/v1.9.4
+
+FFmpeg 8.0 (LGPL-2.1-or-later)
+See FFmpeg-SOURCE.txt and the accompanying SecureTransport patch.

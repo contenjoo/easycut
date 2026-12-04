@@ -30,14 +30,14 @@ pub struct Request {
 }
 impl Default for Request {
     fn default() -> Self {
-        Self { renderer: "canvas".into(), provider: "claude".into(), access: "subscription".into(),
+        Self { renderer: "hyperframes".into(), provider: "claude".into(), access: "subscription".into(),
             model: "claude-opus-5-5".into(), prompt: String::new(), duration: 20.0,
             width: 1080, height: 1080, fps: 30, automatic_skills: true }
     }
 }
 impl Request {
     pub fn validate(&self) -> Result<(), String> {
-        if !["canvas", "remotion"].contains(&self.renderer.as_str()) ||
+        if !["canvas", "remotion", "hyperframes"].contains(&self.renderer.as_str()) ||
             !["claude", "openai", "gemini"].contains(&self.provider.as_str()) ||
             !["subscription", "api"].contains(&self.access.as_str()) {
             return Err("영상 제작 AI와 연결 방식을 확인하세요.".into());
@@ -220,7 +220,7 @@ pub async fn generation_capabilities(app: AppHandle) -> Result<Value, String> {
 #[tauri::command]
 pub fn generation_start(app: AppHandle, request: Request) -> Result<Value, String> {
     request.validate()?;
-    let node = node_path().ok_or("Node.js가 필요합니다. nodejs.org에서 LTS 버전을 설치한 뒤 다시 시도하세요.")?;
+    let node = node_path().ok_or("내장 Node.js를 찾을 수 없습니다. EasyCut을 다시 설치하세요.")?;
     let id = Id::new().to_string();
     let directory = tools::app_data().join("generated-videos").join(&id);
     std::fs::create_dir_all(&directory).map_err(|_| "영상 작업 폴더를 만들지 못했습니다.")?;
@@ -440,7 +440,7 @@ fn run_worker(app:&AppHandle,node:&Path,input:Value,token:Option<u64>,timeout:Du
         use std::os::unix::process::CommandExt;
         command.pre_exec(||{unsafe extern "C"{fn setsid()->i32;}if setsid()<0{Err(std::io::Error::last_os_error())}else{Ok(())}});
     }
-    let mut child=command.spawn().map_err(|_|"Node.js를 실행하지 못했습니다. LTS 버전을 설치한 뒤 다시 시도하세요.")?;
+    let mut child=command.spawn().map_err(|_|"내장 Node.js를 실행하지 못했습니다. EasyCut을 다시 설치하세요.")?;
     let control=match ProcessTree::attach(&child){Ok(c)=>Arc::new(c),Err(e)=>{let _=child.kill();let _=child.wait();return Err(e);}};
     if let Some(token)=token{
         let state=app.state::<Generation>();let mut inner=state.0.lock().unwrap();

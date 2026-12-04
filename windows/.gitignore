@@ -9,3 +9,9 @@ app/src-tauri/resources/licenses/*
 app/ui/camera-backgrounds/runtime/
 !app/src-tauri/resources/licenses/MediaPipe-Apache-2.0.txt
 !app/src-tauri/resources/licenses/MediaPipe-notice.txt
+
+app/src-tauri/resources/.video-tools-stamp
+app/src-tauri/resources/models/*.bin
+app/src-tauri/resources/generation/*-runtime-win-x64.tgz
+app/src-tauri/resources/generation/package-lock.json
+app/src-tauri/resources/generation/hyperframes-package*.json

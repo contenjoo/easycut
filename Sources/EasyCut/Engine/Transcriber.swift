@@ -26,20 +26,27 @@ struct STTLanguage: Identifiable, Hashable {
 struct WhisperModel: Identifiable, Hashable {
     let id: String
     let title: String
-    let sizeMB: Int
+    let byteCount: Int
+    var sizeMB: Int { Int((Double(byteCount) / 1_000_000).rounded()) }
     /// whisper.cpp --dtw 프리셋 (단어 시간 정렬)
     let dtw: String
     var fileName: String { "ggml-\(id).bin" }
-    var url: URL { URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/\(fileName)")! }
+    var url: URL { URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/\(fileName)")! }
     var localURL: URL { AppPaths.models.appendingPathComponent(fileName) }
-    var isInstalled: Bool {
-        ((try? FileManager.default.attributesOfItem(atPath: localURL.path)[.size] as? Int) ?? 0) > sizeMB * 1_000_000 / 2
+    var installedURL: URL? {
+        let bundled = Bundle.main.resourceURL?.appendingPathComponent("models").appendingPathComponent(fileName)
+        return [localURL, bundled].compactMap { $0 }.first(where: hasExpectedSize)
+    }
+    var isInstalled: Bool { installedURL != nil }
+
+    func hasExpectedSize(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) == byteCount
     }
 
     static let all: [WhisperModel] = [
-        .init(id: "large-v3-turbo-q5_0", title: "Large v3 Turbo (추천, 정확·빠름)", sizeMB: 574, dtw: "large.v3.turbo"),
-        .init(id: "small", title: "Small (가벼움)", sizeMB: 488, dtw: "small"),
-        .init(id: "base", title: "Base (매우 가벼움, 정확도 낮음)", sizeMB: 148, dtw: "base"),
+        .init(id: "large-v3-turbo-q5_0", title: "Large v3 Turbo (추천, 정확·빠름)", byteCount: 574_041_195, dtw: "large.v3.turbo"),
+        .init(id: "small", title: "Small (가벼움)", byteCount: 487_601_967, dtw: "small"),
+        .init(id: "base", title: "Base (매우 가벼움, 정확도 낮음)", byteCount: 147_951_465, dtw: "base"),
     ]
 }
 
@@ -330,7 +337,8 @@ enum Transcriber {
                                    progress: @escaping (Double) -> Void) async throws {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: bin)
-        p.arguments = ["-m", model.localURL.path, "-f", wav.path, "-l", language.whisperCode,
+        guard let modelURL = model.installedURL else { throw MediaError.failed("Whisper 모델이 없습니다. 설정에서 모델을 내려받아 주세요.") }
+        p.arguments = ["-m", modelURL.path, "-f", wav.path, "-l", language.whisperCode,
                        "-ojf", "--dtw", model.dtw, "-nfa", "-of", outBase, "-pp", "-np",
                        // 이전 문장을 문맥으로 쓰지 않아 긴 녹화에서 같은 문장이 반복되는 현상을 막는다
                        "-mc", "0",
@@ -517,14 +525,18 @@ final class ModelDownloader: NSObject, ObservableObject, URLSessionDownloadDeleg
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        let dest = DispatchQueue.main.sync { downloading?.localURL }
-        guard let dest else { return }
+        let model = DispatchQueue.main.sync { downloading }
+        guard let model else { return }
         do {
             if let http = downloadTask.response as? HTTPURLResponse, http.statusCode != 200 {
                 throw MediaError.failed("HTTP \(http.statusCode)")
             }
-            try? FileManager.default.removeItem(at: dest)
-            try FileManager.default.moveItem(at: location, to: dest)
+            guard model.hasExpectedSize(location) else { throw MediaError.failed("Whisper 모델 파일의 크기가 예상과 다릅니다.") }
+            if FileManager.default.fileExists(atPath: model.localURL.path) {
+                _ = try FileManager.default.replaceItemAt(model.localURL, withItemAt: location)
+            } else {
+                try FileManager.default.moveItem(at: location, to: model.localURL)
+            }
             continuation?.resume()
         } catch {
             continuation?.resume(throwing: error)

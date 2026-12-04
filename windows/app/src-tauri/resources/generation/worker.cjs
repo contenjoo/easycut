@@ -10,6 +10,7 @@ const {spawn} = require('node:child_process');
 
 const LIMIT = 2 * 1024 * 1024;
 const ASSETS = __dirname;
+const motion = require('./hyperframes.cjs');
 const PROVIDERS = ['claude', 'openai', 'gemini'];
 const MODEL_DEFAULTS = {claude:'claude-opus-5-5', openai:'gpt-6.1-sol', gemini:'gemini-3.8-flash'};
 class UserFacingError extends Error {}
@@ -22,12 +23,12 @@ function validateRequest(value) {
   const provider = value.provider || 'claude';
   const access = value.access || (provider === 'claude' ? 'subscription' : 'api');
   const r = {
-    renderer:value.renderer || 'canvas', provider, access,
+    renderer:value.renderer || 'hyperframes', provider, access,
     model:value.model || (provider === 'openai' && access === 'subscription' ? 'codex-default' : MODEL_DEFAULTS[provider]),
     automaticSkills:value.automaticSkills !== false, prompt:value.prompt,
     duration:value.duration, width:value.width, height:value.height, fps:value.fps,
   };
-  if (!PROVIDERS.includes(provider) || !['canvas','remotion'].includes(r.renderer) || !['subscription','api'].includes(access)) fail('사용할 AI와 제작 방식을 확인하세요.');
+  if (!PROVIDERS.includes(provider) || !['canvas','remotion','hyperframes'].includes(r.renderer) || !['subscription','api'].includes(access)) fail('사용할 AI와 제작 방식을 확인하세요.');
   if (provider === 'gemini' && access === 'subscription') fail('Gemini는 API 키로 연결해 주세요.');
   if (typeof r.prompt !== 'string' || !r.prompt.trim() || r.prompt.length > 20000 ||
       !Number.isFinite(r.duration) || r.duration < 2 || r.duration > 60 ||
@@ -56,6 +57,10 @@ function decodeSource(output, renderer) {
   const v = jsonObject(output);
   if (!v || typeof v.title !== 'string' || !v.title.trim() || v.title.length > 200 ||
       typeof v.source !== 'string' || Buffer.byteLength(v.source) < 30 || Buffer.byteLength(v.source) > 120000) fail('AI가 반환한 영상 코드가 비어 있거나 너무 큽니다.');
+  if (renderer === 'hyperframes') {
+    motion.scene(v.source);
+    return {title:v.title,source:v.source};
+  }
   if (/\b(fetch|XMLHttpRequest|WebSocket|Worker|require|eval)\s*\(|\b(child_process|node:|process\.|import\s*\()/.test(v.source)) fail('외부 요청이나 명령 실행이 들어간 코드는 실행하지 않습니다.');
   if (/\bMath\.random\s*\(|\bDate\s*[.(]|\bperformance\.now\s*\(|\b(setTimeout|setInterval|requestAnimationFrame)\s*\(/.test(v.source)) fail('고정 시드와 프레임 시간만 사용하는 장면을 다시 생성하세요.');
   if (renderer === 'canvas') {
@@ -96,7 +101,7 @@ ${catalog.catalog.map(s => `${s.id}: ${s.englishTitle}. ${s.englishSummary}`).jo
 
 function generationPrompt(r, selection) {
   const frames = Math.round(r.duration*r.fps);
-  const contract = r.renderer === 'canvas' ? `Write plain browser JavaScript, no imports/exports. Globals: canvas, ctx, W=${r.width}, H=${r.height}, FPS=${r.fps}, DURATION=${r.duration}.
+  const contract = r.renderer === 'hyperframes' ? motion.prompt : r.renderer === 'canvas' ? `Write plain browser JavaScript, no imports/exports. Globals: canvas, ctx, W=${r.width}, H=${r.height}, FPS=${r.fps}, DURATION=${r.duration}.
 Define top-level function frame(i), which draws the complete frame on ctx. Time=i/FPS. Every frame is independent and deterministic, including out-of-order sample frames. Use seededRandom(number) or mathematical seeded noise, never Math.random, Date, timers or animation loops.
 Define top-level function audio(t) returning a mono number or [left,right] in -0.8...0.8, called at 44100 Hz. Follow sound directions first: silence means return 0, effects-only means no music. Otherwise synthesize original music/effects suitable for this brief using mathematical oscillators and seeded noise. Use seconds shared with visible events. No mutable state, heavy allocation, external audio or WebAudio scheduling. Fade sounds in/out and avoid harsh continuous high frequencies.
 Use Canvas 2D paths, transforms, gradients and patterns. Use system Korean fonts ('Malgun Gothic','Apple SD Gothic Neo',sans-serif). Draw the requested subject directly; make recognizable landmarks only if a real place is requested. Respect no-text requests and safe margins. Render the complete length with intentional movement.`
@@ -141,8 +146,13 @@ function commandFor(file, args, tool) {
 
 function runChild(file, args, options={}) {
   const command = commandFor(file,args,options.tool);
+  const env = {...credentialEnvironment(),...options.environment};
+  // A clean Windows install has no system Node or FFmpeg on PATH. Child
+  // commands must also discover the app's executable directory.
+  const pathKey = Object.keys(env).find(key => key.toUpperCase() === 'PATH') || 'PATH';
+  env[pathKey] = [path.dirname(process.execPath),env[pathKey]].filter(Boolean).join(path.delimiter);
   return new Promise((resolve,reject) => {
-    const child = spawn(command.file,command.args,{cwd:options.cwd,env:credentialEnvironment(),windowsHide:true,shell:false,stdio:['pipe','pipe','pipe']});
+    const child = spawn(command.file,command.args,{cwd:options.cwd,env,windowsHide:true,shell:false,stdio:['pipe','pipe','pipe']});
     let stdout=Buffer.alloc(0),stderr=Buffer.alloc(0),failure,settled=false;
     const stop = error => {
       if (settled) return;
@@ -292,17 +302,46 @@ function runtimeReady(runtimeDir) {
   } catch {return false;}
 }
 
-async function prepareRuntime(input,tools) {
+function runtimeSpec(name,isMotion) {
+  const packaged = path.join(ASSETS,(isMotion ? 'hyperframes-' : '') + name);
+  return existingFile(packaged) ? packaged : path.resolve(ASSETS,'../../../../../Resources',isMotion ? 'HyperFrames' : 'VideoRuntime',name);
+}
+
+function motionRuntimeReady(dir) {
+  try {
+    const modules = path.join(dir,'node_modules');
+    const spec = JSON.parse(fs.readFileSync(runtimeSpec('package.json',true),'utf8'));
+    return ['hyperframes/bin/hyperframes.mjs','hyperframes/dist/cli.js','gsap/dist/gsap.min.js'].every(file => existingFile(path.join(modules,file))) &&
+      Object.entries(spec.dependencies).every(([name,version]) => JSON.parse(fs.readFileSync(path.join(modules,name,'package.json'),'utf8')).version === version);
+  } catch { return false; }
+}
+
+function runtimeDirectory(input,r) {
   if (!input.runtimeDir || !path.isAbsolute(input.runtimeDir)) fail('영상 렌더링 도구 경로를 확인하세요.');
-  if (!runtimeReady(input.runtimeDir)) {
-    if (!tools.npm) fail('Node.js와 npm이 필요합니다. Node.js LTS를 설치한 뒤 EasyCut을 다시 열어 주세요.');
+  if (r.renderer !== 'hyperframes') return input.runtimeDir;
+  const dir = input.hyperframesRuntimeDir || path.join(path.dirname(input.runtimeDir),'hyperframes-runtime-v1');
+  if (!path.isAbsolute(dir)) fail('HyperFrames 렌더링 도구 경로를 확인하세요.');
+  return dir;
+}
+
+async function prepareRuntime(input,tools) {
+  const r = validateRequest(input.request);
+  const dir = runtimeDirectory(input,r);
+  const isMotion = r.renderer === 'hyperframes';
+  const ready = isMotion ? motionRuntimeReady : runtimeReady;
+  if (!ready(dir)) {
     progress('처음 사용할 렌더링 도구를 준비하는 중…');
-    fs.mkdirSync(input.runtimeDir,{recursive:true});
-    fs.copyFileSync(path.join(ASSETS,'package.json'),path.join(input.runtimeDir,'package.json'));
-    await runChild(tools.npm,['install','--ignore-scripts','--no-audit','--no-fund','--cache',path.join(input.runtimeDir,'npm-cache')],{cwd:input.runtimeDir,tool:'npm',timeout:600000,genericError:'렌더링 도구를 준비하지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.'});
-    if (!runtimeReady(input.runtimeDir)) fail('렌더링 도구 준비가 끝나지 않았습니다. 다시 시도하면 필요한 도구를 복구합니다.');
+    const {installBundledRuntime} = require('./bundled-runtime.cjs');
+    if (!await installBundledRuntime(dir,isMotion ? 'hyperframes' : 'video',ready)) {
+      if (!tools.npm) fail('렌더링 도구를 찾을 수 없습니다. EasyCut을 다시 설치하세요.');
+      fs.mkdirSync(dir,{recursive:true});
+      fs.copyFileSync(runtimeSpec('package.json',isMotion),path.join(dir,'package.json'));
+      fs.copyFileSync(runtimeSpec('package-lock.json',isMotion),path.join(dir,'package-lock.json'));
+      await runChild(tools.npm,['ci','--ignore-scripts','--no-audit','--no-fund','--cache',path.join(dir,'npm-cache')],{cwd:dir,tool:'npm',timeout:600000,genericError:'렌더링 도구를 준비하지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.'});
+    }
+    if (!ready(dir)) fail('렌더링 도구 준비가 끝나지 않았습니다. 다시 시도하면 필요한 도구를 복구합니다.');
   }
-  return path.join(input.runtimeDir,'node_modules');
+  return path.join(dir,'node_modules');
 }
 
 function writeJSON(file,value) { fs.writeFileSync(file,JSON.stringify(value,null,2)+'\n','utf8'); }
@@ -316,8 +355,8 @@ function writePreparedSource(input,source,selection) {
   source=decodeSource(source,r.renderer);
   fs.mkdirSync(jobDir,{recursive:true});
   const modules=path.join(jobDir,'node_modules');
-  if (!fs.existsSync(modules)) fs.symlinkSync(path.resolve(input.runtimeDir,'node_modules'),modules,process.platform==='win32'?'junction':'dir');
-  fs.copyFileSync(path.join(ASSETS,'package.json'),path.join(jobDir,'package.json'));
+  if (!fs.existsSync(modules)) fs.symlinkSync(path.join(runtimeDirectory(input,r),'node_modules'),modules,process.platform==='win32'?'junction':'dir');
+  fs.copyFileSync(runtimeSpec('package.json',r.renderer === 'hyperframes'),path.join(jobDir,'package.json'));
   writeJSON(path.join(jobDir,'request.json'),r);
   writeJSON(path.join(jobDir,'mcp.json'),{mcpServers:{}});
   writeJSON(path.join(jobDir,'source.json'),source);
@@ -325,6 +364,8 @@ function writePreparedSource(input,source,selection) {
   if (r.renderer==='canvas') {
     fs.writeFileSync(path.join(jobDir,'scene.js'),source.source,'utf8');
     fs.copyFileSync(path.join(ASSETS,'canvas-render.cjs'),path.join(jobDir,'canvas-render.cjs'));
+  } else if (r.renderer === 'hyperframes') {
+    motion.writeProject(jobDir, modules, r, source.source);
   } else {
     fs.writeFileSync(path.join(jobDir,'Scene.tsx'),source.source,'utf8');
     fs.writeFileSync(path.join(jobDir,'entry.tsx'),remotionEntry(r),'utf8');
@@ -333,7 +374,8 @@ function writePreparedSource(input,source,selection) {
 }
 
 function fingerprint(jobDir,r) {
-  const files=['package.json','request.json',...(r.renderer==='canvas'?['scene.js','canvas-render.cjs']:['Scene.tsx','entry.tsx']),'applied-skills.json'];
+  const assets = {canvas:['scene.js','canvas-render.cjs'], remotion:['Scene.tsx','entry.tsx'], hyperframes:['motion/index.html','motion/gsap.min.js']};
+  const files=['package.json','request.json',...assets[r.renderer],'applied-skills.json'];
   const hash=crypto.createHash('sha256');
   for (const name of files) hash.update(fs.readFileSync(path.join(jobDir,name)));
   return hash.digest('hex');
@@ -366,11 +408,18 @@ function validPNG(file,r) {
   } catch {return false;}
 }
 
+function readJobRequest(jobDir) {
+  const saved = JSON.parse(fs.readFileSync(path.join(jobDir,'request.json'),'utf8'));
+  return validateRequest({renderer:'canvas',...saved});
+}
+
 async function makePreviews(input,tools=toolPaths(input)) {
-  const r=validateRequest(JSON.parse(fs.readFileSync(path.join(input.jobDir,'request.json'),'utf8')));
+  const r=readJobRequest(input.jobDir);
   progress('샘플 프레임 4장을 그리는 중…');
   if (r.renderer==='canvas') {
     await runChild(process.execPath,['canvas-render.cjs','preview',tools.browser,tools.ffmpeg],{cwd:input.jobDir,timeout:180000});
+  } else if (r.renderer === 'hyperframes') {
+    await motion.previews(input,tools,r,previewPaths(input.jobDir),runChild);
   } else {
     for (const [index,fraction] of [0.1,0.35,0.6,0.85].entries()) {
       const port=await freeRenderPort();
@@ -417,7 +466,7 @@ async function previewJob(input) {
     progress('설명에 맞는 제작 스킬을 고르는 중…');
     selection=decodeSelection(await generateText(input,r,tools,selectionPrompt(r,catalog),2048),catalog);
   }
-  progress(`${r.provider==='claude'?'Claude Opus 5.5':r.provider==='openai'?'GPT':'Gemini'}가 장면과 소리 코드를 작성하는 중…`);
+  progress(`${r.provider==='claude'?'Claude Opus 5.5':r.provider==='openai'?'GPT':'Gemini'}가 ${r.renderer === 'hyperframes' ? '모션그래픽 장면을 구성하는 중…' : '장면과 소리 코드를 작성하는 중…'}`);
   const source=decodeSource(await generateText(input,r,tools,generationPrompt(r,selection),16384),r.renderer);
   writePreparedSource(input,source,selection);
   return makePreviews(input,tools);
@@ -439,7 +488,7 @@ async function validateOutput(file,r,ffprobe) {
 async function renderJob(input) {
   const jobDir=path.resolve(input.jobDir || '');
   if (!input.jobDir || !path.isAbsolute(input.jobDir)) fail('영상 작업 폴더를 확인하세요.');
-  const r=validateRequest(JSON.parse(fs.readFileSync(path.join(jobDir,'request.json'),'utf8'))),tools=toolPaths(input);
+  const r=readJobRequest(jobDir),tools=toolPaths(input);
   requireRenderingTools(tools);
   const approved=fs.readFileSync(path.join(jobDir,'preview-checksum.txt'),'utf8');
   if (approved!==fingerprint(jobDir,r)) fail('미리보기 이후 코드나 설정이 바뀌었습니다. 샘플 4장을 다시 생성하세요.');
@@ -447,9 +496,11 @@ async function renderJob(input) {
   const output=path.join(jobDir,'render.mp4'),pending=path.join(jobDir,'render-pending.mp4');
   if (existingFile(output)) {await validateOutput(output,r,tools.ffprobe);return resultFor(jobDir,r,output);}
   if (existingFile(pending)) fs.unlinkSync(pending);
-  progress('확인한 샘플의 코드로 영상과 소리를 렌더링하는 중…');
+  progress(r.renderer === 'canvas' ? '확인한 샘플의 코드로 영상과 소리를 렌더링하는 중…' : '확인한 샘플로 모션그래픽을 렌더링하는 중…');
   if (r.renderer==='canvas') {
     await runChild(process.execPath,['canvas-render.cjs','render',tools.browser,tools.ffmpeg],{cwd:jobDir,timeout:1800000});
+  } else if (r.renderer === 'hyperframes') {
+    await motion.render(input,tools,r,pending,runChild);
   } else {
     const port=await freeRenderPort();
     await runChild(process.execPath,[path.join(input.runtimeDir,'node_modules','@remotion','cli','remotion-cli.js'),'render','entry.tsx','EasyCutGenerated',pending,'--codec=h264','--pixel-format=yuv420p','--color-space=bt709','--image-format=png','--crf=20','--concurrency=2',`--browser-executable=${tools.browser}`,`--port=${port}`,'--log=error'],{cwd:jobDir,timeout:1800000});
@@ -479,5 +530,5 @@ async function main() {
   emit({event:'result',result});
 }
 
-module.exports={validateRequest,jsonObject,decodeSource,loadCatalog,decodeSelection,selectionPrompt,generationPrompt,credentialEnvironment,findExecutable,commandFor,runChild,claudeArguments,codexArguments,decodeCodex,subscriptionReady,apiConfiguration,apiError,decodeAPI,requestAPI,toolPaths,statusAction,runtimeReady,prepareRuntime,writePreparedSource,fingerprint,freeRenderPort,validPNG,makePreviews,resultFor,previewJob,validateOutput,renderJob,prepareFixture,main,LIMIT};
+module.exports={validateRequest,jsonObject,decodeSource,loadCatalog,decodeSelection,selectionPrompt,generationPrompt,credentialEnvironment,findExecutable,commandFor,runChild,claudeArguments,codexArguments,decodeCodex,subscriptionReady,apiConfiguration,apiError,decodeAPI,requestAPI,toolPaths,statusAction,runtimeReady,motionRuntimeReady,prepareRuntime,writePreparedSource,fingerprint,freeRenderPort,validPNG,makePreviews,readJobRequest,resultFor,previewJob,validateOutput,renderJob,prepareFixture,main,LIMIT};
 if (require.main===module) main().catch(error=>{emit({event:'error',error:String(error?.message || '영상을 만들지 못했습니다. 다시 시도하세요.')});process.exitCode=1;});

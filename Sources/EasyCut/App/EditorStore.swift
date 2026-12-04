@@ -128,6 +128,10 @@ final class EditorStore: ObservableObject {
 
     init() {
         Task { _ = try? await BlankVideo.url() }
+        if UserDefaults.standard.object(forKey: "whisperModel") == nil,
+           let installed = WhisperModel.all.first(where: \.isInstalled) {
+            whisperModelID = installed.id
+        }
         // Whisper가 준비돼 있고 사용자가 엔진을 고른 적 없으면 더 빠르고 정확한 Whisper를 기본으로
         if UserDefaults.standard.object(forKey: "sttEngine") == nil && Transcriber.whisperReady {
             sttEngineRaw = STTEngine.whisper.rawValue

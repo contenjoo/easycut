@@ -4,9 +4,9 @@
 
 EasyCut is a Mac and Windows video editor that puts simple cut editing, transcript-based editing with speech recognition (STT), captions, screen & face recording and AI editing in one app. From macOS 1.13.0 and Windows 0.7.0, describe an animation, explainer or promo video, review its sample frames, then render it and continue editing on the timeline.
 
-**[⬇︎ Download Mac 1.19.2](https://github.com/contenjoo/easycut/releases/download/v1.19.2/EasyCut-1.19.2.dmg)** · [Website](https://contenjoo.github.io/easycut/)
+**[⬇︎ Download Mac 1.20.0](https://github.com/contenjoo/easycut/releases/download/v1.20.0/EasyCut-1.20.0.dmg)** · [Website](https://contenjoo.github.io/easycut/)
 
-Windows: [download EasyCut for Windows](https://github.com/contenjoo/easycut/releases/download/win-v0.12.0/EasyCut_0.12.0_x64-setup.exe) · [Windows release notes](https://github.com/contenjoo/easycut/releases/tag/win-v0.12.0) · source in [`windows/`](windows)
+Windows: [download EasyCut for Windows](https://github.com/contenjoo/easycut/releases/download/win-v0.13.0/EasyCut_0.13.0_x64-setup.exe) · [Windows release notes](https://github.com/contenjoo/easycut/releases/tag/win-v0.13.0) · source in [`windows/`](windows)
 
 Open **Broadcast Studio** on Mac or Windows to connect your YouTube channel, schedule a broadcast or go live. Move, resize and reorder the screen and camera, then continue editing each scene in the timeline after recording. [Studio guide](docs/youtube-studio.html)
 
@@ -33,18 +33,18 @@ The Mac app follows your macOS language: English on English (and any non-Korean)
 
 Requires an **Apple Silicon Mac (M1 or later) with macOS 14 or later**.
 
-1. Download [EasyCut-1.19.2.dmg](https://github.com/contenjoo/easycut/releases/download/v1.19.2/EasyCut-1.19.2.dmg), open it and drag EasyCut into the Applications folder.
+1. Download [EasyCut-1.20.0.dmg](https://github.com/contenjoo/easycut/releases/download/v1.20.0/EasyCut-1.20.0.dmg), open it and drag EasyCut into the Applications folder.
 2. The first time only: the app is not notarized, so if macOS warns you, go to System Settings › Privacy & Security and click **Open Anyway**.
-3. Download the Whisper model (574 MB) with **Turn On Whisper** in the Transcript tab, and the YouTube tool (yt-dlp) with **Install YouTube Tool** in the link window — once each.
+3. Start transcription in the Transcript tab or open **Import from Link** in the Media tab. The Mac app includes the multilingual Whisper Base model and yt-dlp.
 
-The Whisper speech engine and ffmpeg (for MKV etc.) are bundled for standard editing, with no Homebrew needed. Creating new videos additionally requires Node.js LTS, npm and Google Chrome.
+The Whisper speech engine and ffmpeg (for MKV etc.) are bundled for standard editing, with no Homebrew needed. Node and Chromium for video generation are included.
 AI editing is optional. Click **Log in with Claude** or **Log in with ChatGPT** in the AI tab and the app installs what it needs and logs you in (uses your subscription, no API key). Your own Claude API key also works; it is stored only in the macOS Keychain.
 
 Updates are automatic from 1.3.0 on: when a new version is released, the app tells you at launch and installs it with one click (**EasyCut › Check for Updates…**).
 
 ### Windows
 
-Run [EasyCut_0.12.0_x64-setup.exe](https://github.com/contenjoo/easycut/releases/download/win-v0.12.0/EasyCut_0.12.0_x64-setup.exe) on **Windows 10/11 64-bit**. Start a new video from **Create a Video** in the toolbar. Prepare Node.js LTS, npm and Chrome or Edge for video creation. Rendering packages are installed in the app's support folder on first use.
+Run [EasyCut_0.13.0_x64-setup.exe](https://github.com/contenjoo/easycut/releases/download/win-v0.13.0/EasyCut_0.13.0_x64-setup.exe) on **Windows 10/11 64-bit**. Start a new video from **Create a Video** in the toolbar. Video creation defaults to HyperFrames. The Windows installer includes Node and the rendering packages and uses the system Edge or Chrome browser.
 
 ## Build from source
 
@@ -66,7 +66,7 @@ Needs Xcode Command Line Tools (Swift 5.10+), `cmake` (`brew install cmake`) and
 | Multi-track timeline | Move, trim, split, duplicate, copy/paste clips; mute/hide tracks; snapping; thumbnails and waveforms; adjustable track height; resizable timeline area; groups (⌘G) and join (⌘J) |
 | Up to 20× speed | Preview playback 0.25–20×, clip speed 0.1–20× (pitch preserved) |
 | Level meter | Shows the loudness of what is playing (if the bar moves but you hear nothing, check your Mac's output device) |
-| Speech recognition (STT) | Apple on-device (no install, works offline) or Whisper (optional, high accuracy) |
+| Speech recognition (STT) | Multilingual Whisper Base included in the Mac app, or Apple on-device recognition |
 | Edit by transcript | Select words in the transcript and press ⌫ to cut them from the video. Click a word to jump there, ↩ to fix a word |
 | One-click silence cut | Detects silence by loudness (no transcription needed) → red preview on the timeline → delete it all at once |
 | Filler removal | Finds filler words such as "um"/"uh" in the transcript and deletes them at once |
@@ -115,7 +115,7 @@ Shortcuts also work while a Korean input source is active (they use key position
 
 ## Import from a link (YouTube etc.)
 
-Click **Link** in the Media tab or File › Import from Link (⇧⌘I). Paste an address and EasyCut downloads an edit-friendly H.264 MP4 and puts it on the timeline (the first time, click Install YouTube Tool in the link window; if downloads get blocked, click Update YouTube Tool).
+Click **Link** in the Media tab or File › Import from Link (⇧⌘I). Paste an address to download an edit-friendly H.264 MP4 and add it to the timeline. The Mac app includes yt-dlp. If a site changes and downloads fail, click **Update** in the link window.
 
 - Quality 720p/1080p/best/audio only, **download only part** (e.g. 1:30–5:00), and the uploader's Korean/English captions
 - Downloads are saved to `~/Movies/EasyCut 다운로드`
@@ -133,10 +133,10 @@ Files such as MKV, WebM and AVI are converted to MP4 automatically on import (ff
 
 ## Speech recognition engines
 
-- **Apple built-in (default)**: runs on this Mac with nothing to install. Long videos are recognized in 25–45 s pieces split at silences.
-- **Whisper (default when installed)**: more accurate (especially for Korean) and much faster (a 2-hour recording in about 5 minutes vs. tens of minutes with Apple). Settings that prevent repeated-sentence hallucinations in long recordings are applied.
+- **Whisper** runs offline from first launch using the Mac app's multilingual Base model. A fresh install defaults to Whisper. Updates preserve your selected engine and model.
+- **Apple built-in** runs on this Mac and recognizes long videos in 25–45 second segments split at silences.
 - With both engines the transcript appears as it is recognized.
-  - Click **Turn On Whisper** in the Transcript tab, or Engine settings › Whisper › **Download** a model (Large v3 Turbo recommended, about 574 MB).
+  - To use a larger model, open Engine settings › Whisper, download **Large v3 Turbo** (about 574 MB), and select it.
 
 ## AI editing / connecting AI accounts
 
@@ -154,9 +154,9 @@ Open **Advanced Settings › Rendering Method** in the **Create a Video** window
 
 - **Canvas** draws each frame and can synthesize original music and effects, or make a silent video as requested.
 - **Remotion** creates React-based motion graphics. Its default output is silent; add audio on the timeline.
-- **HyperFrames (Mac)** animates text and shapes and produces a silent MP4. Describe their sequence and movement, then review the four sample frames. It requires Node.js 22.19 or later, npm, and Chrome or Edge.
+- **HyperFrames (default)** animates text and shapes and produces a silent MP4. Describe their sequence and movement, then review the four sample frames.
 
-Canvas and Remotion require Node.js LTS, npm and Google Chrome (Edge also works on Windows). EasyCut installs rendering packages in its support folder on first use. On Mac you can also connect an existing Remotion project.
+On first use, EasyCut unpacks the rendering packages included in the installer. On Mac you can also connect an existing Remotion project.
 
 - Your description is sent to the selected AI provider. Generated code runs on your computer. The full source video is not uploaded through this workflow, and the generator does not use file/shell tools or personal MCP servers.
 - Code, settings, samples and completed videos are kept in `~/Library/Application Support/EasyCut/generated-videos` on Mac or `%APPDATA%\com.contenjoo.easycut.windows\generated-videos` on Windows. Changing approved code or settings requires new previews. Work continues if you close the sheet; **Stop** cancels it.
@@ -218,4 +218,4 @@ Translations: Korean is the source language. English strings live in `Sources/Ea
 
 ## License
 
-[MIT](LICENSE). Licenses for the bundled FFmpeg (LGPL-2.1) and whisper.cpp (MIT) are in [`vendor/licenses/`](vendor/licenses).
+[MIT](LICENSE). Licenses and source information for FFmpeg, whisper.cpp, the Whisper model and yt-dlp are available in the [third-party notices](THIRD_PARTY_NOTICES.md).

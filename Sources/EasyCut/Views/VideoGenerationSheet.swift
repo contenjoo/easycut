@@ -428,8 +428,8 @@ struct VideoGenerationSheet: View {
                     Text(copy("장면과 배경음악·효과음을 함께 만들 수 있습니다. 원하는 소리를 설명하거나 무음을 요청하세요.", "Creates animated scenes with optional synthesized music and sound effects. Describe the sound you want or request silence."))
                         .font(.caption).foregroundStyle(.secondary)
                     Text(copy(
-                        "Node.js·npm과 Google Chrome이 필요합니다. Canvas 도구는 처음 한 번 자동으로 준비하며, 생성한 장면은 별도 작업 폴더에 저장합니다.",
-                        "Node.js, npm and Google Chrome are required. Canvas tools are prepared on first use, and generated scenes are saved in a separate job folder."
+                        "EasyCut에 포함된 제작 도구를 사용합니다. 만든 장면은 작업 폴더에 저장합니다.",
+                        "EasyCut uses the included rendering tools and saves generated scenes in a separate job folder."
                     ))
                     .font(.caption).foregroundStyle(.secondary)
                 case .remotion:
@@ -444,16 +444,16 @@ struct VideoGenerationSheet: View {
                         Button(copy("폴더 선택…", "Choose Folder…")) { chooseRuntime() }
                     }
                     Text(copy(
-                        "처음 한 번 Remotion 도구를 준비합니다. Node.js가 필요합니다. 이미 설치했다면 node_modules가 있는 프로젝트를 선택할 수 있습니다.",
-                        "Remotion tools are prepared on first use. Node.js is required. You can optionally select an existing project containing node_modules."
+                        "내장 Remotion을 사용합니다. 기존 프로젝트의 패키지를 쓰려면 해당 폴더를 선택하세요.",
+                        "EasyCut includes Remotion. Select an existing project folder to use its installed packages."
                     ))
                     .font(.caption).foregroundStyle(.secondary)
                 case .hyperframes:
                     Text(copy("글자와 도형의 등장 순서와 움직임을 설명하면 HTML로 무음 모션그래픽을 만듭니다. 소리는 타임라인에서 추가할 수 있습니다.",
                               "Describe when text and shapes should appear and how they should move. HyperFrames creates a silent HTML animation. You can add audio on the timeline."))
                         .font(.caption).foregroundStyle(.secondary)
-                    Text(copy("Node.js 22.19 이상과 npm, Chrome 또는 Edge가 필요합니다. 처음 사용할 때 EasyCut이 HyperFrames를 앱 전용 폴더에 설치합니다.",
-                              "Requires Node.js 22.19 or later, npm, and Chrome or Edge. EasyCut installs HyperFrames in its support folder on first use."))
+                    Text(copy("처음 사용할 때 EasyCut이 설치본에 포함된 렌더링 도구의 압축을 풉니다.",
+                              "On first use, EasyCut unpacks the rendering tools included in the installer."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import CryptoKit
 
 /// 외부 도구 찾기: 앱에 내장된 것 → 앱이 받은 것 → Homebrew 순서
 enum Tools {
@@ -12,6 +13,19 @@ enum Tools {
     }
 
     static func find(_ name: String) -> String? {
+        if name == "yt-dlp",
+           let bundled = bundledDir?.appendingPathComponent(name),
+           FileManager.default.isExecutableFile(atPath: bundled.path) {
+            let updated = userDir.appendingPathComponent(name)
+            if FileManager.default.isExecutableFile(atPath: updated.path),
+               let bundledVersionURL = Bundle.main.url(forResource: "yt-dlp-version", withExtension: "txt"),
+               let bundledVersion = try? String(contentsOf: bundledVersionURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
+               let installedVersion = ytdlpVersion(updated),
+               installedVersion.compare(bundledVersion, options: .numeric) == .orderedDescending {
+                return updated.path
+            }
+            return bundled.path
+        }
         var candidates: [String] = []
         if let b = bundledDir { candidates.append(b.appendingPathComponent(name).path) }
         candidates += [userDir.appendingPathComponent(name).path, "/opt/homebrew/bin/\(name)", "/usr/local/bin/\(name)"]
@@ -20,19 +34,56 @@ enum Tools {
 
     // MARK: yt-dlp (유튜브 받기) — 자주 바뀌므로 앱이 공식 배포본을 받아 쓴다
 
-    static let ytdlpURL = URL(string: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos")!
+    private static let cachedVersions = NSCache<NSString, NSString>()
+
+    private static func ytdlpVersion(_ binary: URL) -> String? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: binary.path),
+              let modified = attributes[.modificationDate] as? Date else { return nil }
+        let key = "\(binary.path)-\(modified.timeIntervalSince1970)-\(attributes[.systemFileNumber] ?? 0)" as NSString
+        if let cached = cachedVersions.object(forKey: key) { return cached as String }
+        guard let value = version(of: binary.path),
+              value.range(of: #"^\d{4}\.\d{2}\.\d{2}(\.\d+)?$"#, options: .regularExpression) != nil else { return nil }
+        cachedVersions.setObject(value as NSString, forKey: key)
+        return value
+    }
+
+    private struct YtdlpRelease: Decodable {
+        struct Asset: Decodable { let name: String; let digest: String? }
+        let tag_name: String
+        let assets: [Asset]
+    }
 
     /// 공식 yt-dlp를 받아 설치하거나 최신으로 바꾼다
     static func installYtdlp(progress: @escaping (Double) -> Void) async throws -> String {
         let dest = userDir.appendingPathComponent("yt-dlp")
-        let (tmp, resp) = try await URLSession.shared.download(from: ytdlpURL, delegate: nil)
+        let api = URL(string: "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest")!
+        let (metadata, metadataResponse) = try await URLSession.shared.data(from: api)
+        guard (metadataResponse as? HTTPURLResponse)?.statusCode == 200 else { throw MediaError.failed("yt-dlp 업데이트 정보를 받지 못했습니다.") }
+        let release = try JSONDecoder().decode(YtdlpRelease.self, from: metadata)
+        guard release.tag_name.range(of: #"^\d{4}\.\d{2}\.\d{2}(\.\d+)?$"#, options: .regularExpression) != nil,
+              let digest = release.assets.first(where: { $0.name == "yt-dlp_macos" })?.digest,
+              let url = URL(string: "https://github.com/yt-dlp/yt-dlp/releases/download/\(release.tag_name)/yt-dlp_macos") else {
+            throw MediaError.failed("yt-dlp 업데이트 파일을 확인하지 못했습니다.")
+        }
+        if let current = find("yt-dlp"), ytdlpVersion(URL(fileURLWithPath: current)) == release.tag_name {
+            progress(1)
+            return release.tag_name
+        }
+        let (tmp, resp) = try await URLSession.shared.download(from: url, delegate: nil)
+        defer { try? FileManager.default.removeItem(at: tmp) }
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw MediaError.failed("yt-dlp를 받지 못했습니다.") }
-        try? FileManager.default.removeItem(at: dest)
-        try FileManager.default.moveItem(at: tmp, to: dest)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dest.path)
-        removexattr(dest.path, "com.apple.quarantine", 0)
+        let bytes = try Data(contentsOf: tmp, options: .mappedIfSafe)
+        let actual = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        guard digest == "sha256:" + actual else { throw MediaError.failed("yt-dlp 업데이트 파일의 체크섬이 일치하지 않습니다.") }
+        let staged = userDir.appendingPathComponent(".yt-dlp-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: staged) }
+        try FileManager.default.moveItem(at: tmp, to: staged)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: staged.path)
+        removexattr(staged.path, "com.apple.quarantine", 0)
+        guard version(of: staged.path) == release.tag_name else { throw MediaError.failed("받은 yt-dlp를 실행하지 못했습니다.") }
+        guard rename(staged.path, dest.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         progress(1)
-        return version(of: dest.path) ?? "설치됨"
+        return release.tag_name
     }
 
     static func version(of bin: String) -> String? {
@@ -45,6 +96,7 @@ enum Tools {
         guard (try? p.run()) != nil else { return nil }
         let d = pipe.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
+        guard p.terminationStatus == 0 else { return nil }
         return String(data: d, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 

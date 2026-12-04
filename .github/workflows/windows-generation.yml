@@ -30,7 +30,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22.23.5
 
       - name: Verify installer source matches production code
         if: inputs.installerRunId != ''
@@ -47,7 +47,7 @@ jobs:
           if ($baseline -notmatch '^[0-9a-f]{40}$') { throw "Invalid source commit" }
           git fetch --no-tags --depth=1 origin $baseline
           if ($LASTEXITCODE -ne 0) { throw "Could not fetch installer source commit" }
-          $productionPaths = @("windows/app/ui","windows/app/src-tauri","windows/crates","windows/Cargo*","windows/app/package*",":(exclude)windows/**/tests/**",":(exclude)windows/**/docs/**",":(exclude)windows/**/README*")
+          $productionPaths = @("windows/app/ui","windows/app/src-tauri","windows/crates","windows/Cargo*","windows/app/package*","windows/scripts/install-ffmpeg.ps1","windows/scripts/prepare-video-tools.ps1","Resources/VideoRuntime","Resources/HyperFrames","vendor/licenses",":(exclude)windows/**/tests/**",":(exclude)windows/**/docs/**",":(exclude)windows/**/README*")
           git diff --quiet $baseline HEAD -- $productionPaths
           if ($LASTEXITCODE -ne 0) {
             git diff --name-only $baseline HEAD -- $productionPaths
@@ -125,7 +125,7 @@ jobs:
           $result = $normal | Select-Object -Last 1 | ConvertFrom-Json
           if ($result.event -ne "result" -or $result.result.skills.Count -ne 5) { throw "Worker status result is invalid" }
           Write-Host "NORMAL WINDOWS WORKER STATUS PASSED"
-          # Node 20 CJS entry points can reject Windows extended path prefixes.
+          # Node CJS entry points can reject Windows extended path prefixes.
           # Record this vendor behavior; the app must pass a normal external path.
           $PSNativeCommandUseErrorActionPreference = $false
           $verbatim = '\\?\' + $worker
@@ -144,12 +144,9 @@ jobs:
           workspaces: windows
           cache-on-failure: true
 
-      - name: Prepare FFmpeg resources
-        run: |
-          $bin = "windows/app/src-tauri/resources/bin"
-          ./windows/scripts/install-ffmpeg.ps1
-          # Existing README resources satisfy the globs; video creation needs no Whisper download.
-          Get-ChildItem $bin | Format-Table Name, Length
+      - name: Prepare offline video tool resources for the debug app
+        if: inputs.installerRunId == ''
+        run: ./windows/scripts/prepare-video-tools.ps1
 
       - name: Rust tests
         if: inputs.installerRunId == ''
@@ -164,7 +161,13 @@ jobs:
           node --test app/tests/generation-worker.test.cjs
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
-      - name: Real Canvas and Remotion rendering
+      - name: Test all five tools from the exact installed artifact
+        if: inputs.installerRunId != ''
+        timeout-minutes: 15
+        run: ./windows/scripts/test-installed-video-tools.ps1 -InstallDir "$env:LOCALAPPDATA/EasyCut" -Evidence "$env:RUNNER_TEMP/generation-evidence"
+
+      - name: Real Canvas, Remotion and HyperFrames rendering
+        if: inputs.installerRunId == ''
         run: |
           $env:PATH = "$PWD\windows\app\src-tauri\resources\bin;$env:PATH"
           $env:EASYCUT_GENERATION_EVIDENCE = "$env:RUNNER_TEMP/generation-evidence"

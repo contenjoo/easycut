@@ -1,11 +1,11 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "EasyCut",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "identifier": "com.contenjoo.easycut.windows",
   "build": {
     "frontendDist": "../ui",
-    "beforeBuildCommand": "node scripts/prepare-camera-backgrounds.mjs",
+    "beforeBuildCommand": "node scripts/prepare-build.mjs",
     "beforeDevCommand": "node scripts/prepare-camera-backgrounds.mjs"
   },
   "app": {
@@ -44,6 +44,7 @@
     ],
     "resources": [
       "resources/bin/*",
+      "resources/models/*",
       "resources/licenses/*",
       "resources/generation/*"
     ],

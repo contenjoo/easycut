@@ -19,12 +19,23 @@ pub fn models_dir() -> PathBuf {
     tools::app_data().join("models")
 }
 
-fn path_of(m: &WhisperModel) -> PathBuf {
-    models_dir().join(m.file_name())
+fn available_model(m: &WhisperModel, user: &Path, bundled: Option<&Path>) -> Option<PathBuf> {
+    let filename = m.file_name();
+    let user_file = user.join(&filename);
+    let bundled_file = bundled.map(|d| d.join(&filename));
+    Some(user_file).into_iter().chain(bundled_file).find(|p| {
+        std::fs::metadata(p).map(|meta| meta.is_file() && meta.len() as f64 > size_mb(m.id) * 900_000.0).unwrap_or(false)
+    })
+}
+
+fn available_path(m: &WhisperModel) -> Option<PathBuf> {
+    let bundled = std::env::current_exe().ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("resources/models")));
+    available_model(m, &models_dir(), bundled.as_deref())
 }
 
 fn installed(m: &WhisperModel) -> bool {
-    std::fs::metadata(path_of(m)).map(|x| x.len() as f64 > size_mb(m.id) * 1_000_000.0 * 0.9).unwrap_or(false)
+    available_path(m).is_some()
 }
 
 /// 고른 모델 (설정에 없으면 받아 둔 모델, 그것도 없으면 Turbo)
@@ -37,7 +48,8 @@ pub fn selected() -> &'static WhisperModel {
 }
 
 pub fn model_path() -> PathBuf {
-    path_of(selected())
+    let model = selected();
+    available_path(model).unwrap_or_else(|| models_dir().join(model.file_name()))
 }
 
 pub fn model_ready() -> bool {
@@ -62,7 +74,7 @@ pub fn download_model(progress: impl Fn(f64)) -> Result<(), String> {
 /// 모델 받기 (curl: 윈도우 10 이상·맥에 기본으로 있음). progress(0~1), cancel이 참이면 멈춘다
 pub fn download(id: &str, progress: impl Fn(f64), cancel: impl Fn() -> bool) -> Result<(), String> {
     let m = MODELS.iter().find(|m| m.id == id).ok_or("알 수 없는 모델입니다")?;
-    let dest = path_of(m);
+    let dest = models_dir().join(m.file_name());
     std::fs::create_dir_all(dest.parent().unwrap()).map_err(|e| e.to_string())?;
     let tmp = dest.with_extension("part");
     let _ = std::fs::remove_file(&tmp);
@@ -163,4 +175,28 @@ pub fn transcribe(
     }
     let _ = std::fs::remove_dir_all(&work);
     Ok(all)
+}
+
+#[cfg(test)]
+mod model_location_tests {
+    use super::*;
+
+    #[test]
+    fn fresh_install_uses_bundled_base_and_prefers_complete_user_model() {
+        let root = std::env::temp_dir().join(format!("easycut-model-location-{}", easycut_core::Id::new()));
+        let user = root.join("user");
+        let bundled = root.join("bundled");
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::create_dir_all(&bundled).unwrap();
+        let model = MODELS.iter().find(|m| m.id == "base").unwrap();
+        let local = user.join(model.file_name());
+        let included = bundled.join(model.file_name());
+        let write_model = |file: &Path| std::fs::File::create(file).unwrap().set_len(148_000_000).unwrap();
+        write_model(&included);
+        std::fs::write(&local, b"partial").unwrap();
+        assert_eq!(available_model(model, &user, Some(&bundled)), Some(included));
+        write_model(&local);
+        assert_eq!(available_model(model, &user, Some(&bundled)), Some(local));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

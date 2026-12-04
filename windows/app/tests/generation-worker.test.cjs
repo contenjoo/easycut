@@ -36,6 +36,37 @@ test('source contract rejects common network, process, import and mutable-time m
   assert.throws(()=>worker.decodeSource(j({title:'React',source:"import a from 'left-pad';"+remotion}),'remotion'));
 });
 
+test('default HyperFrames scene produces app-owned HTML and approves the actual scene and GSAP bytes',()=>{
+  const r=worker.validateRequest(request({renderer:undefined}));
+  assert.equal(r.renderer,'hyperframes');
+  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'easycut-motion-'));
+  try {
+    const hyperframesRuntimeDir=path.join(temp,'motion-runtime'),jobDir=path.join(temp,'job');
+    const gsap=path.join(hyperframesRuntimeDir,'node_modules','gsap','dist','gsap.min.js');
+    fs.mkdirSync(path.dirname(gsap),{recursive:true});fs.writeFileSync(gsap,'// local library');
+    const base={background:'#17223d',layers:[{kind:'text',x:0,y:10,width:100,height:20,text:'<기초 & 실습>',color:'#ffffff'}]};
+    const source={title:'한글 모션',source:JSON.stringify(base)};
+    assert.deepEqual(worker.decodeSource(j(source),'hyperframes'),source);
+    for(const props of [{kind:'other'},{x:'10'},{color:'red'},{fontSize:0},{start:1},{width:0},{text:3}]) {
+      const invalid=JSON.stringify({...base,layers:[{...base.layers[0],...props}]});
+      assert.throws(()=>worker.decodeSource({title:source.title,source:invalid},'hyperframes'));
+    }
+    worker.writePreparedSource({request:r,runtimeDir:path.join(temp,'video-runtime'),hyperframesRuntimeDir,jobDir},source,{skills:[],reason:''});
+    const requestFile=path.join(jobDir,'request.json'),current=fs.readFileSync(requestFile);
+    fs.writeFileSync(requestFile,j(request({renderer:undefined})));
+    assert.equal(worker.readJobRequest(jobDir).renderer,'canvas');
+    fs.writeFileSync(requestFile,current);
+    const html=fs.readFileSync(path.join(jobDir,'motion','index.html'),'utf8');
+    assert(html.includes('&lt;기초 &amp; 실습&gt;'));
+    const digest=worker.fingerprint(jobDir,r);
+    for(const name of ['index.html','gsap.min.js']){
+      const file=path.join(jobDir,'motion',name),original=fs.readFileSync(file);
+      fs.appendFileSync(file,' ');assert.notEqual(worker.fingerprint(jobDir,r),digest);fs.writeFileSync(file,original);
+    }
+    assert(worker.generationPrompt(r,{skills:[]}).includes('For "source" supply a STRING containing ONLY JSON'));
+  } finally {fs.rmSync(temp,{recursive:true,force:true});}
+});
+
 test('selection accepts only reviewed unique IDs and can choose no unnecessary skill',()=>{
   const catalog=worker.loadCatalog();assert.equal(catalog.catalog.length,5);
   assert.equal(new Set(catalog.catalog.map(s=>s.id)).size,5);

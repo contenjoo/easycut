@@ -4,9 +4,9 @@
 
 쉬운 컷 편집 + 음성 인식(STT) 대본 편집 + 자막 + AI 편집을 한 앱에 담은 Mac·Windows 설치형 영상 편집기입니다. macOS 1.13.0·Windows 0.7.0부터 원하는 내용을 설명해 애니메이션·설명·홍보 영상을 만들고 타임라인에서 편집할 수 있습니다.
 
-**[⬇︎ Mac 1.19.2 내려받기](https://github.com/contenjoo/easycut/releases/download/v1.19.2/EasyCut-1.19.2.dmg)** · [소개 페이지](https://contenjoo.github.io/easycut/)
+**[⬇︎ Mac 1.20.0 내려받기](https://github.com/contenjoo/easycut/releases/download/v1.20.0/EasyCut-1.20.0.dmg)** · [소개 페이지](https://contenjoo.github.io/easycut/)
 
-윈도우 버전: [EasyCut for Windows 내려받기](https://github.com/contenjoo/easycut/releases/download/win-v0.12.0/EasyCut_0.12.0_x64-setup.exe) · [Windows 출시 소식](https://github.com/contenjoo/easycut/releases/tag/win-v0.12.0) · 소스는 [`windows/`](windows)
+윈도우 버전: [EasyCut for Windows 내려받기](https://github.com/contenjoo/easycut/releases/download/win-v0.13.0/EasyCut_0.13.0_x64-setup.exe) · [Windows 출시 소식](https://github.com/contenjoo/easycut/releases/tag/win-v0.13.0) · 소스는 [`windows/`](windows)
 
 Mac과 Windows의 **방송 스튜디오**에서 Google 계정으로 YouTube 방송을 예약하거나 바로 송출할 수 있습니다. 화면과 카메라의 위치, 크기, 앞뒤 순서를 조절하세요. 방송 중 전환한 장면은 녹화가 끝나면 편집기에 구간별로 들어옵니다. [계정 연결 및 방송 안내](docs/youtube-studio.html)
 
@@ -31,16 +31,16 @@ https://github.com/user-attachments/assets/c82c022a-1c3b-4895-94b8-a49f6609b6f9
 
 **M1 이상 Apple Silicon Mac, macOS 14 이상**이 필요합니다.
 
-1. [EasyCut-1.19.2.dmg](https://github.com/contenjoo/easycut/releases/download/v1.19.2/EasyCut-1.19.2.dmg)를 받아 열고 EasyCut을 응용 프로그램 폴더로 끌어 놓습니다.
+1. [EasyCut-1.20.0.dmg](https://github.com/contenjoo/easycut/releases/download/v1.20.0/EasyCut-1.20.0.dmg)를 받아 열고 EasyCut을 응용 프로그램 폴더로 끌어 놓습니다.
 2. 처음 열 때 한 번: 프로젝트 자체 서명을 사용하고 Apple 공증을 받지 않아 경고가 뜨면 시스템 설정 › 개인정보 보호 및 보안 › **[그래도 열기]**
-3. Whisper 모델(574MB)은 대본 탭의 **[Whisper 켜기]**, 유튜브 도구(yt-dlp)는 링크 창의 **[유튜브 도구 설치]** 한 번으로 받습니다.
+3. 대본 탭에서 음성 인식을 실행하거나 미디어 탭에서 **링크로 가져오기**를 여세요. 다국어 Whisper Base 모델과 yt-dlp가 Mac 앱에 포함되어 있습니다.
 
-기본 편집에 쓰는 Whisper 음성 인식 엔진과 ffmpeg(MKV 등 변환)는 앱 안에 들어 있어 Homebrew 같은 추가 설치가 필요 없습니다. 새 영상 생성에는 Node.js LTS·npm과 Google Chrome이 필요합니다.
+기본 편집에 쓰는 Whisper 음성 인식 엔진과 ffmpeg(MKV 등 변환)는 앱 안에 들어 있어 Homebrew 같은 추가 설치가 필요 없습니다. 영상 생성용 Node와 Chromium도 앱에 포함됩니다.
 AI 편집은 선택 기능입니다. AI 탭에서 **[Claude로 로그인]** 또는 **[ChatGPT로 로그인]** 버튼 하나만 누르면 필요한 프로그램 설치부터 로그인까지 앱이 알아서 합니다(구독 계정 사용, API 키 불필요). 본인 Claude API 키로도 쓸 수 있으며 키는 macOS 키체인에만 저장됩니다.
 
 ### Windows
 
-**Windows 10/11 64비트**에서 [EasyCut_0.12.0_x64-setup.exe](https://github.com/contenjoo/easycut/releases/download/win-v0.12.0/EasyCut_0.12.0_x64-setup.exe)를 실행합니다. 상단 **영상 만들기**에서 새 영상을 제작할 수 있습니다. 영상 생성에는 Node.js LTS·npm과 Chrome 또는 Edge를 준비하세요. 렌더링 패키지는 처음 한 번 앱 전용 폴더에 설치합니다.
+**Windows 10/11 64비트**에서 [EasyCut_0.13.0_x64-setup.exe](https://github.com/contenjoo/easycut/releases/download/win-v0.13.0/EasyCut_0.13.0_x64-setup.exe)를 실행합니다. 상단 **영상 만들기**에서 새 영상을 제작할 수 있습니다. 영상 만들기는 기본으로 HyperFrames를 사용합니다. Windows에서는 설치본에 포함된 Node와 렌더링 패키지, 시스템의 Edge 또는 Chrome을 사용합니다.
 
 ## 소스에서 빌드
 
@@ -62,7 +62,7 @@ AI 편집은 선택 기능입니다. AI 탭에서 **[Claude로 로그인]** 또�
 | 멀티 트랙 타임라인 | 클립 이동·트림·분할·복제·복사/붙여넣기, 트랙 음소거/숨김, 스냅, 썸네일·파형 표시, 트랙 높이 조절, 타임라인 영역 크기 조절(위 경계선 끌기) |
 | 최대 20배속 | 미리보기 재생 0.25~20배속, 클립 속도 0.1~20배(음정 유지) |
 | 음량 미터 | 재생바에 실제 재생 중인 소리 크기 표시 (막대가 움직이는데 안 들리면 Mac 출력 장치 문제) |
-| 음성 인식(STT) | Apple 온디바이스(설치 불필요, 인터넷 불필요) 또는 Whisper(선택, 고정확도) |
+| 음성 인식(STT) | Mac 앱에 포함된 다국어 Whisper Base 또는 Apple 온디바이스 음성 인식 |
 | 대본으로 편집 | 대본에서 단어를 선택해 ⌫ → 그 말이 영상에서 잘림. 단어 클릭 = 그 위치로 이동, 단어 고치기(↩) |
 | 원클릭 무음 컷 | 음성 인식 없이 소리 크기만으로 무음 검출 → 타임라인에 빨간색 미리보기 → 한 번에 삭제 |
 | 군더더기 제거 | '음', '어' 같은 말을 대본에서 찾아 한 번에 삭제 |
@@ -111,7 +111,7 @@ AI 편집은 선택 기능입니다. AI 탭에서 **[Claude로 로그인]** 또�
 
 ## 링크로 가져오기 (유튜브 등)
 
-미디어 탭 **[링크]** 또는 파일 › 링크로 가져오기(⇧⌘I). 주소를 붙여 넣으면 편집하기 좋은 H.264 MP4로 받아 바로 타임라인에 올립니다 (처음 한 번 링크 창의 [유튜브 도구 설치], 막히면 [유튜브 도구 업데이트]).
+미디어 탭 **[링크]** 또는 파일 › 링크로 가져오기(⇧⌘I)에서 주소를 붙여 넣으면 편집하기 좋은 H.264 MP4로 받아 타임라인에 올립니다. Mac 앱에는 yt-dlp가 포함되어 있습니다. 사이트 변경으로 다운로드에 실패하면 링크 창에서 **업데이트**를 누르세요.
 
 - 화질 720p/1080p/최고/소리만, **일부 구간만 받기**(예: 1:30~5:00), 업로더가 올린 한국어·영어 자막 함께 받기
 - 받은 파일은 `~/Movies/EasyCut 다운로드`에 저장
@@ -129,10 +129,10 @@ MKV·WebM·AVI 같은 파일은 가져올 때 자동으로 MP4로 바꿔서 씁�
 
 ## 음성 인식 엔진
 
-- **Apple 내장(기본)**: 추가 설치 없이 이 Mac 안에서 처리. 긴 영상은 무음 지점에서 25~45초 단위로 나눠 인식합니다.
-- **Whisper(설치되어 있으면 기본)**: 한국어 정확도가 더 높고 훨씬 빠릅니다 (2시간 녹화 약 5분, Apple 엔진은 수십 분). 긴 녹화에서 같은 문장이 반복되는 현상을 막는 설정이 적용되어 있습니다.
+- **Whisper**는 Mac 앱에 포함된 다국어 Base 모델로 첫 실행부터 오프라인에서 한국어를 인식합니다. 처음 설치하면 Whisper를 사용하며, 업데이트할 때는 선택해 둔 엔진과 모델을 유지합니다.
+- **Apple 내장**은 이 Mac에서 음성 인식을 실행합니다. 긴 영상은 무음 지점에서 25~45초 단위로 나눠 인식합니다.
 - 두 엔진 모두 인식되는 대로 대본이 바로바로 나타납니다.
-  - 대본 탭의 **[Whisper 켜기]** 또는 엔진 설정 › Whisper › 모델 **내려받기** (Large v3 Turbo 권장, 약 574MB)
+  - 더 큰 모델을 쓰려면 엔진 설정 › Whisper에서 **Large v3 Turbo**(약 574MB)를 내려받고 선택하세요.
 
 ## AI 편집 / AI 계정 연결
 
@@ -150,9 +150,9 @@ EasyCut의 현재 권장 모델은 **Claude Opus 5.5**입니다. Claude는 Claud
 
 - **Canvas**: 사용자가 설명한 스타일로 장면을 프레임마다 그립니다. 배경음악과 효과음도 코드로 합성합니다.
 - **Remotion**: React 기반 모션그래픽을 만듭니다. 기본 생성물은 무음이며, 타임라인에서 음성·음악을 더할 수 있습니다.
-- **HyperFrames (Mac)**는 글자와 도형을 움직여 무음 MP4를 만듭니다. 등장 순서와 움직임을 설명한 뒤 미리보기 4장에서 확인하세요. Node.js 22.19 이상과 npm, Chrome 또는 Edge가 필요합니다.
+- **HyperFrames (기본값)**는 글자와 도형을 움직여 무음 MP4를 만듭니다. 등장 순서와 움직임을 설명한 뒤 미리보기 4장에서 확인하세요.
 
-선택한 AI의 본인 계정이나 API 키를 연결하세요. Canvas와 Remotion에는 Node.js LTS·npm과 Google Chrome이 필요합니다(Windows에서는 Edge도 가능). 앱이 처음 사용할 때 렌더링 패키지를 앱 전용 폴더에 설치합니다. Mac에서는 기존 Remotion 프로젝트도 연결할 수 있습니다.
+선택한 AI의 본인 계정이나 API 키를 연결하세요. 처음 영상을 만들 때 EasyCut이 설치본에 담긴 렌더링 패키지의 압축을 풉니다. Mac에서는 기존 Remotion 프로젝트도 연결할 수 있습니다.
 
 - 입력한 설명은 선택한 AI 공급자에 전송됩니다. 생성된 코드는 사용자의 컴퓨터에서 실행하며 원본 영상 전체는 보내지 않습니다. 생성기는 편집용 AI와 별도로 실행하며 파일·명령 도구나 개인 MCP를 사용하지 않습니다.
 - 코드·설정·샘플·완성 영상은 Mac의 `~/Library/Application Support/EasyCut/generated-videos`, Windows의 `%APPDATA%\com.contenjoo.easycut.windows\generated-videos`에 보관됩니다. 샘플 확인 이후 코드나 설정이 바뀌면 전체 렌더링 전에 새 샘플이 필요합니다. 창을 닫아도 작업은 계속되며 **중지**로 취소할 수 있습니다.
@@ -216,4 +216,4 @@ swift build                                  # 디버그 빌드
 
 ## 라이선스
 
-[MIT](LICENSE). 배포판에 포함된 FFmpeg(LGPL-2.1)와 whisper.cpp(MIT)의 라이선스는 [`vendor/licenses/`](vendor/licenses)에 있습니다.
+[MIT](LICENSE). FFmpeg, whisper.cpp, Whisper 모델, yt-dlp의 라이선스와 소스는 [제3자 고지](THIRD_PARTY_NOTICES.md)에 정리했습니다.

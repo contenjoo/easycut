@@ -87,6 +87,9 @@ pub fn download(link: &str, o: &Options, progress: impl Fn(f64, String), cancell
         "--print".into(), "before_dl:EC_TITLE %(title)s".into(),
         "--encoding".into(), "utf-8".into(),
     ];
+    if let Some(node) = tools::find_tool("node") {
+        args.extend(["--js-runtimes".into(), format!("node:{}", node.display())]);
+    }
     if let Some(ff) = tools::find_tool("ffmpeg") {
         args.push("--ffmpeg-location".into());
         args.push(ff.to_string_lossy().into());

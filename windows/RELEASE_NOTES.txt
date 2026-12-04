@@ -1,3 +1,13 @@
+EasyCut for Windows 0.13.0
+
+- 영상 만들기에서 HyperFrames 모션그래픽을 선택하고, 샘플 네 장을 확인한 뒤 영상을 만들어 타임라인에 넣을 수 있습니다.
+- 설치 파일에 Remotion·HyperFrames 렌더링 도구, Node.js, FFmpeg, Whisper 다국어 기본 모델, yt-dlp를 포함합니다. 처음 실행한 PC에서 별도의 터미널 설치 없이 사용할 수 있습니다.
+
+EasyCut for Windows 0.13.0
+• 영상 만들기를 열면 HyperFrames가 기본으로 선택됩니다. 고급 설정에서 Remotion이나 Canvas를 선택할 수 있습니다.
+• 설치본에 Node, 렌더링 패키지, FFmpeg, yt-dlp, Whisper 다국어 Base 모델을 포함합니다. 영상 렌더링에는 Windows의 Edge 또는 Chrome을 사용합니다.
+• HyperFrames로 작성한 모션그래픽을 미리보기 4장에서 확인하고, 무음 MP4로 렌더링해 타임라인에 추가할 수 있습니다.
+
 EasyCut for Windows 0.12.0
 
 화면·얼굴 녹화와 방송 스튜디오에서 카메라를 켠 뒤 **카메라 배경**을 열어 보세요.

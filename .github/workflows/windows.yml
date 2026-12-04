@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     tags: ["win-v*"]
-    paths: ["windows/**", ".github/workflows/windows.yml", ".github/workflows/test-broadcast-webview.ps1"]
+    paths: ["windows/**", "Resources/VideoRuntime/**", "Resources/HyperFrames/**", "vendor/licenses/**", ".github/workflows/windows.yml", ".github/workflows/test-broadcast-webview.ps1"]
   workflow_dispatch:
     inputs:
       publishRelease:
@@ -57,7 +57,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22.23.5
       - name: Verify and install the exact Windows build artifact
         env:
           GH_TOKEN: ${{ github.token }}
@@ -72,7 +72,7 @@ jobs:
           if ($baseline -notmatch '^[0-9a-f]{40}$') { throw "Missing installer source commit" }
           git fetch --no-tags --depth=1 origin $baseline
           if ($LASTEXITCODE -ne 0) { throw "Could not fetch installer source" }
-          git diff --quiet $baseline HEAD -- "windows/app/ui" "windows/app/src-tauri" "windows/crates" "windows/scripts/install-ffmpeg.ps1" "windows/Cargo*" "windows/app/package*" ":(exclude)windows/**/tests/**"
+          git diff --quiet $baseline HEAD -- "windows/app/ui" "windows/app/src-tauri" "windows/crates" "windows/scripts/prepare-video-tools.ps1" "windows/scripts/install-ffmpeg.ps1" "Resources/VideoRuntime" "Resources/HyperFrames" "vendor/licenses" "windows/Cargo*" "windows/app/package*" ":(exclude)windows/**/tests/**"
           if ($LASTEXITCODE -ne 0) { throw "The selected installer and the checked-out Windows product code differ" }
 
           $response = gh api "$api/artifacts?per_page=100" | ConvertFrom-Json
@@ -134,7 +134,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22.23.5
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -143,18 +143,8 @@ jobs:
           workspaces: windows
           cache-on-failure: true
 
-      - name: Bundle ffmpeg and Whisper
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $bin = "windows/app/src-tauri/resources/bin"
-          ./windows/scripts/install-ffmpeg.ps1
-          # whisper.cpp v1.9.4 (CPU build, published on build tag b5130)
-          gh release download b5130 --repo ggml-org/whisper.cpp --pattern whisper-bin-x64.zip --output whisper.zip
-          Expand-Archive whisper.zip -DestinationPath whisper
-          Get-ChildItem whisper -Recurse -Include whisper-cli.exe, *.dll | Copy-Item -Destination $bin
-          Copy-Item vendor/licenses/whisper.cpp-MIT.txt windows/app/src-tauri/resources/licenses/
-          Get-ChildItem $bin | Format-Table Name, Length
+      - name: Stage the full offline x64 video toolchain
+        run: ./windows/scripts/prepare-video-tools.ps1
 
       - name: Core tests
         working-directory: windows
@@ -172,7 +162,7 @@ jobs:
           node --test app/tests/generation-worker.test.cjs
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
-      - name: Real Canvas and Remotion previews and rendering
+      - name: Real Canvas, Remotion and HyperFrames previews and rendering
         run: |
           $env:PATH = "$PWD\windows\app\src-tauri\resources\bin;$env:PATH"
           $env:EASYCUT_GENERATION_EVIDENCE = "$env:RUNNER_TEMP/generation-evidence"
@@ -270,6 +260,10 @@ jobs:
           $testedHash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash
           "TESTED_INSTALLER_SHA256=$testedHash" >> $env:GITHUB_ENV
           Write-Host "Tested installer SHA256: $testedHash"
+
+      - name: Test all five tools in the fresh NSIS installation
+        timeout-minutes: 15
+        run: ./windows/scripts/test-installed-video-tools.ps1 -InstallDir "$env:LOCALAPPDATA/EasyCut" -Speech "$env:RUNNER_TEMP/speech.wav"
 
       - name: Check camera backgrounds in the installed editor and media streams
         timeout-minutes: 8

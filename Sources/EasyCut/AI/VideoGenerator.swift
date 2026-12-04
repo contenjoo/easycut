@@ -112,6 +112,7 @@ struct GeneratedVideoSource: Codable {
 final class VideoGenerator: ObservableObject {
     enum Renderer: String, CaseIterable, Identifiable, Codable {
         case canvas, remotion, hyperframes
+        static func preferred(_ saved: String?) -> Self { saved.flatMap(Self.init(rawValue:)) ?? .hyperframes }
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -122,7 +123,9 @@ final class VideoGenerator: ObservableObject {
         }
     }
 
-    @Published var renderer: Renderer = .canvas
+    @Published var renderer: Renderer = Renderer.preferred(UserDefaults.standard.string(forKey: "videoCreationRenderer")) {
+        didSet { UserDefaults.standard.set(renderer.rawValue, forKey: "videoCreationRenderer") }
+    }
     @Published var prompt = ""
     @Published var duration: Double = 20
     @Published var width = 1080
@@ -314,17 +317,21 @@ struct VideoGenerationJob {
         } else {
             guard let apiKey, !apiKey.isEmpty else { throw MediaError.failed("선택한 AI의 API 키를 먼저 저장하세요.") }
         }
-        guard let node = executable("node"), let npm = executable("npm") else { throw MediaError.failed("Node.js가 필요합니다. nodejs.org에서 LTS 버전을 설치한 뒤 다시 시도하세요.") }
-        let browsers = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-                        NSHomeDirectory() + "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
-        guard let browser = browsers.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { throw MediaError.failed("샘플과 영상 렌더링에 Google Chrome이 필요합니다. Chrome을 설치한 뒤 다시 시도하세요.") }
+        await status("영상 제작 도구를 준비하는 중…")
         guard let ffmpeg = Tools.find("ffmpeg") ?? executable("ffmpeg") else { throw MediaError.failed("FFmpeg가 필요합니다. EasyCut 내장 도구를 확인하세요.") }
-        let modules: URL
-        if request.renderer == .hyperframes {
-            await status("HyperFrames 렌더링 도구를 준비하는 중…")
-            modules = try await HyperFramesRuntime.prepare(process: process, node: node, npm: npm)
+        let node: String, browser: String, modules: URL
+        if let bundled = try await BundledVideoTools.load(process: process) {
+            node = bundled.node
+            browser = bundled.browser
+            if request.renderer == .remotion, !remotionProject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                modules = try externalRemotionModules(remotionProject)
+            } else {
+                modules = request.renderer == .hyperframes ? bundled.hyperFramesModules : bundled.remotionModules
+            }
         } else {
-            modules = try await prepareVideoRuntime(request: request, remotionProject: remotionProject, process: process, npm: npm, status: status)
+            // SwiftPM development executable, outside the distribution bundle.
+            let devTools = try await developmentTools(request: request, remotionProject: remotionProject, process: process, status: status)
+            (node, browser, modules) = devTools
         }
         let directory = AppPaths.support.appendingPathComponent("generated-videos/\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -363,13 +370,41 @@ struct VideoGenerationJob {
         return job
     }
 
+    private static func developmentTools(request: VideoGenerationRequest, remotionProject: String, process: GenerationProcess,
+                                         status: @MainActor (String) -> Void) async throws -> (String, String, URL) {
+        guard let node = executable("node"), let npm = executable("npm") else { throw MediaError.failed("Node.js가 필요합니다. nodejs.org에서 LTS 버전을 설치한 뒤 다시 시도하세요.") }
+        let browsers = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+                        NSHomeDirectory() + "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
+        guard let browser = browsers.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { throw MediaError.failed("샘플과 영상 렌더링에 Google Chrome이 필요합니다. Chrome을 설치한 뒤 다시 시도하세요.") }
+        let modules: URL
+        if request.renderer == .hyperframes {
+            await status("HyperFrames 렌더링 도구를 준비하는 중…")
+            modules = try await HyperFramesRuntime.prepare(process: process, node: node, npm: npm)
+        } else {
+            modules = try await prepareVideoRuntime(request: request, remotionProject: remotionProject, process: process, npm: npm, status: status)
+        }
+        return (node, browser, modules)
+    }
+
+    private static func externalRemotionModules(_ path: String) throws -> URL {
+        let selected = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        let root = URL(fileURLWithPath: (selected as NSString).expandingTildeInPath, isDirectory: true)
+        let modules = root.appendingPathComponent("node_modules", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: modules.appendingPathComponent("@remotion/cli/remotion-cli.js").path),
+              FileManager.default.fileExists(atPath: modules.appendingPathComponent("react/package.json").path) else {
+            throw MediaError.failed("선택한 Remotion 프로젝트에 @remotion/cli와 react가 없습니다.")
+        }
+        return modules
+    }
+
     private static func prepareVideoRuntime(request: VideoGenerationRequest, remotionProject: String, process: GenerationProcess,
                                             npm: String, status: @MainActor (String) -> Void) async throws -> URL {
         let managed = AppPaths.support.appendingPathComponent("video-runtime-v1", isDirectory: true)
         let selected = request.renderer == .remotion ? remotionProject.trimmingCharacters(in: .whitespacesAndNewlines) : ""
-        let runtime = selected.isEmpty ? managed : URL(fileURLWithPath: (selected as NSString).expandingTildeInPath, isDirectory: true)
+        if !selected.isEmpty { return try externalRemotionModules(selected) }
+        let runtime = managed
         let modules = runtime.appendingPathComponent("node_modules", isDirectory: true)
-        if selected.isEmpty && !managedRuntimeReady(modules: modules) {
+        if !managedRuntimeReady(modules: modules) {
             await status("처음 사용할 렌더링 도구를 준비하는 중…")
             try FileManager.default.createDirectory(at: runtime, withIntermediateDirectories: true)
             try VideoGenerationRuntime.package.write(to: runtime.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)

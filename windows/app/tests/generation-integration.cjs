@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
-const worker = require('../src-tauri/resources/generation/worker.cjs');
+const resources = process.env.EASYCUT_GENERATION_RESOURCES || path.join(__dirname,'../src-tauri/resources/generation');
+const worker = require(path.join(resources,'worker.cjs'));
 
 (async () => {
   const evidence = path.resolve(process.env.EASYCUT_GENERATION_EVIDENCE || path.join(os.tmpdir(), 'easycut-generation-integration'));
@@ -13,6 +14,10 @@ const worker = require('../src-tauri/resources/generation/worker.cjs');
   const tools = worker.toolPaths({browser:process.env.EASYCUT_GENERATION_BROWSER,ffmpeg:process.env.EASYCUT_GENERATION_FFMPEG,ffprobe:process.env.EASYCUT_GENERATION_FFPROBE});
   assert(tools.browser && tools.ffmpeg && tools.ffprobe, 'Chrome/Edge and FFmpeg/ffprobe are required');
   const fixtures = {
+    hyperframes: {title:'모션그래픽 기술 검사',source:JSON.stringify({background:'#152540',layers:[
+      {kind:'ellipse',color:'#eebb55',x:5,y:30,width:18,height:18,toX:65},
+      {kind:'text',color:'#ffffff',text:'영상 만들기',fontSize:8,x:10,y:64,width:80,height:22},
+    ]})},
     canvas: {title:'영상 만들기 검사',source:`function frame(i) {
       const t=i/FPS;ctx.fillStyle='#25214a';ctx.fillRect(0,0,W,H);
       ctx.fillStyle='#8dd3f6';ctx.beginPath();ctx.arc(W*(0.5+0.2*Math.sin(t*3)),H*0.38,38,0,Math.PI*2);ctx.fill();
@@ -26,9 +31,9 @@ const worker = require('../src-tauri/resources/generation/worker.cjs');
       <div style={{position:'absolute',top:'65%',width:'100%',textAlign:'center',fontSize:30,fontWeight:700,color:'#ffc93c'}}>영상 만들기</div></AbsoluteFill>;}`},
   };
   const manifest = {fixtures:[]};
-  for (const renderer of ['canvas','remotion']) {
+  for (const renderer of ['canvas','remotion','hyperframes']) {
     const request = {renderer,provider:'claude',access:'subscription',model:'claude-opus-5-5',automaticSkills:true,prompt:'기술 검증',duration:2,width:640,height:360,fps:30};
-    const input = {request,jobDir:path.join(evidence,`${renderer}-한글 테스트-${Date.now()}`),runtimeDir,...tools};
+    const input = {request,jobDir:path.join(evidence,`${renderer}-한글 테스트-${Date.now()}`),runtimeDir,hyperframesRuntimeDir:process.env.EASYCUT_HYPERFRAMES_RUNTIME,...tools};
     const preview = await worker.prepareFixture(input,fixtures[renderer]);
     assert.equal(preview.previews.length,4);
     assert(preview.previews.every(p=>worker.validPNG(p,request)));
@@ -43,7 +48,7 @@ const worker = require('../src-tauri/resources/generation/worker.cjs');
     const probe=await worker.validateOutput(rendered.outputPath,request,tools.ffprobe);
     assert.equal(probe.hasAudio,renderer==='canvas');
     assert.equal(worker.fingerprint(input.jobDir,request),approved);
-    const original=fs.readFileSync(rendered.outputPath),sceneFile=path.join(input.jobDir,renderer==='canvas'?'scene.js':'Scene.tsx');
+    const original=fs.readFileSync(rendered.outputPath),sceneFile=path.join(input.jobDir,{canvas:'scene.js',remotion:'Scene.tsx',hyperframes:'motion/index.html'}[renderer]);
     const scene=fs.readFileSync(sceneFile);
     fs.appendFileSync(sceneFile,'\n// Changed after approval\n');
     await assert.rejects(worker.renderJob(input),/미리보기 이후/);

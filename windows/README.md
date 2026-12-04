@@ -17,7 +17,7 @@ Select a clip, then use the pinned **Basic / Effects / Layout** tabs in the righ
 
 The three-pane workspace keeps media, preview/timeline and the selected clip's controls visible. Less frequent toolbar actions are under **More**. Effects are saved in the shared `.easycut` format and applied during MP4 export. Windows and macOS use different rendering engines, so blur, perspective and text clipping can look slightly different. [Validation and remaining Windows checks](../docs/QA-WINDOWS-STUDIO-2026-11-02.md).
 
-## Create a video (0.7.0)
+## Create a video
 
 Open **Create a Video** in the toolbar, **File › Create a Video…**, or the AI tab. Describe an animation, explainer or promotional video in your own style, then choose the canvas size, 2–60 second length and 24/30/60 fps. Four examples are available as starting points; they only replace the description.
 
@@ -31,7 +31,9 @@ Subscription connections use the signed-in account's limits. API usage is billed
 
 Click **Create Previews from Description**, review all **four sample frames**, then choose **Approve & Render Full Video**. Rendering uses the same code and settings as the approved samples; changes require new previews. Play the MP4, show its folder or choose **Add to Timeline** to edit it. Adding it can be undone with Ctrl+Z. Closing the window leaves generation running; **Stop** cancels it.
 
-Prepare **Node.js LTS, npm, and Chrome or Edge**. Rendering packages are installed in the app's support folder on first use. Under **Advanced Settings**, choose **Canvas** for frame-by-frame animation with optional synthesized music/effects, or **Remotion** for React motion graphics with silent output. Narration is not generated; add recorded audio or music on the timeline.
+**HyperFrames** is the default renderer. It animates text and shapes into a silent MP4. Under **Advanced Settings**, choose **Canvas** to synthesize music or effects, or **Remotion** for React motion graphics. EasyCut includes Node.js and the rendering packages, and uses Chrome or Microsoft Edge to render locally. You can add narration or music on the timeline.
+
+The Windows installer also includes FFmpeg and FFprobe for editing, Whisper with the multilingual Base model for captions, and yt-dlp for importing reference videos from a link.
 
 Your description is sent to the selected AI provider; generated code runs on this PC. Code, settings, samples and output are kept in `%APPDATA%\com.contenjoo.easycut.windows\generated-videos`. Use **Show Generated Code** to inspect the job folder.
 

@@ -235,33 +235,49 @@ extension SelfTest {
             _ = try GeneratedVideoSource.decode(response("import React from 'react'; function Scene(){return null;}"), renderer: .remotion)
         }
 
-        guard let runtimePath = ProcessInfo.processInfo.environment["EASYCUT_GENERATION_RUNTIME"], !runtimePath.isEmpty else {
-            print("  ⏭ 렌더 통합 검사 생략: EASYCUT_GENERATION_RUNTIME에 설치된 런타임 경로를 지정하세요.")
-            return
-        }
-        func runtimeModules(_ url: URL) -> URL {
-            url.lastPathComponent == "node_modules" ? url : url.appendingPathComponent("node_modules", isDirectory: true)
-        }
-        let modules = runtimeModules(URL(fileURLWithPath: runtimePath, isDirectory: true))
-        let motionRuntime = ProcessInfo.processInfo.environment["EASYCUT_HYPERFRAMES_RUNTIME"].map { URL(fileURLWithPath: $0, isDirectory: true) }
-            ?? modules.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("hyperframes-runtime-v1", isDirectory: true)
-        let motionModules = runtimeModules(motionRuntime)
-        guard HyperFramesRuntime.isReady(modules: motionModules) else {
-            throw MediaError.failed("HyperFrames 통합 검사에 사용할 EasyCut 런타임 폴더를 EASYCUT_HYPERFRAMES_RUNTIME으로 지정하세요.")
-        }
-        let ffmpegOverride = ProcessInfo.processInfo.environment["EASYCUT_GENERATION_FFMPEG"]?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let selectedFFmpeg = (ffmpegOverride?.isEmpty == false ? ffmpegOverride : nil) ?? Tools.find("ffmpeg") ?? VideoGenerationJob.executable("ffmpeg")
-        guard FileManager.default.fileExists(atPath: modules.appendingPathComponent("puppeteer-core/package.json").path),
-              FileManager.default.fileExists(atPath: modules.appendingPathComponent("@remotion/cli/remotion-cli.js").path),
-              let node = VideoGenerationJob.executable("node"),
-              let ffmpeg = selectedFFmpeg, FileManager.default.isExecutableFile(atPath: ffmpeg) else {
-            throw MediaError.failed("영상 생성 통합 검사에 node·FFmpeg·puppeteer-core·@remotion/cli가 필요합니다.")
-        }
-        let browserCandidates = [ProcessInfo.processInfo.environment["EASYCUT_GENERATION_BROWSER"] ?? "",
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"]
-        guard let browser = browserCandidates.first(where: { !$0.isEmpty && FileManager.default.isExecutableFile(atPath: $0) }) else {
-            throw MediaError.failed("영상 생성 통합 검사에 Chrome이 필요합니다.")
+        check(VideoGenerator.Renderer.preferred(nil) == .hyperframes, "새 설치에서 HyperFrames 기본 선택")
+        check(VideoGenerator.Renderer.preferred("remotion") == .remotion, "사용자가 고른 렌더러 보존")
+        let node: String, browser: String, ffmpeg: String, modules: URL, motionModules: URL
+        if let bundled = try await BundledVideoTools.load(process: GenerationProcess()) {
+            node = bundled.node
+            browser = bundled.browser
+            modules = bundled.remotionModules
+            motionModules = bundled.hyperFramesModules
+            guard let dir = Tools.bundledDir, FileManager.default.isExecutableFile(atPath: dir.appendingPathComponent("ffmpeg").path) else {
+                throw MediaError.failed("설치본의 FFmpeg가 없습니다.")
+            }
+            ffmpeg = dir.appendingPathComponent("ffmpeg").path
+            print("설치 파일의 Node·Chromium·렌더러·FFmpeg로 검사")
+        } else {
+            guard let runtimePath = ProcessInfo.processInfo.environment["EASYCUT_GENERATION_RUNTIME"], !runtimePath.isEmpty else {
+                print("  ⏭ 렌더 통합 검사 생략: EASYCUT_GENERATION_RUNTIME에 설치된 런타임 경로를 지정하세요.")
+                return
+            }
+            func runtimeModules(_ url: URL) -> URL {
+                url.lastPathComponent == "node_modules" ? url : url.appendingPathComponent("node_modules", isDirectory: true)
+            }
+            modules = runtimeModules(URL(fileURLWithPath: runtimePath, isDirectory: true))
+            let motionRuntime = ProcessInfo.processInfo.environment["EASYCUT_HYPERFRAMES_RUNTIME"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+                ?? modules.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("hyperframes-runtime-v1", isDirectory: true)
+            motionModules = runtimeModules(motionRuntime)
+            guard HyperFramesRuntime.isReady(modules: motionModules) else {
+                throw MediaError.failed("HyperFrames 통합 검사에 사용할 EasyCut 런타임 폴더를 EASYCUT_HYPERFRAMES_RUNTIME으로 지정하세요.")
+            }
+            let ffmpegOverride = ProcessInfo.processInfo.environment["EASYCUT_GENERATION_FFMPEG"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let selectedFFmpeg = (ffmpegOverride?.isEmpty == false ? ffmpegOverride : nil) ?? Tools.find("ffmpeg") ?? VideoGenerationJob.executable("ffmpeg")
+            guard FileManager.default.fileExists(atPath: modules.appendingPathComponent("puppeteer-core/package.json").path),
+                  FileManager.default.fileExists(atPath: modules.appendingPathComponent("@remotion/cli/remotion-cli.js").path),
+                  let devNode = VideoGenerationJob.executable("node"),
+                  let devFFmpeg = selectedFFmpeg, FileManager.default.isExecutableFile(atPath: devFFmpeg) else {
+                throw MediaError.failed("영상 생성 통합 검사에 node·FFmpeg·puppeteer-core·@remotion/cli가 필요합니다.")
+            }
+            let browserCandidates = [ProcessInfo.processInfo.environment["EASYCUT_GENERATION_BROWSER"] ?? "",
+                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"]
+            guard let devBrowser = browserCandidates.first(where: { !$0.isEmpty && FileManager.default.isExecutableFile(atPath: $0) }) else {
+                throw MediaError.failed("영상 생성 통합 검사에 Chrome이 필요합니다.")
+            }
+            (node, browser, ffmpeg) = (devNode, devBrowser, devFFmpeg)
         }
 
         print("영상 생성: 실제 브라우저 미리보기·2초 기술 검증 영상")

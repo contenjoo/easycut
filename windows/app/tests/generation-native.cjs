@@ -68,6 +68,8 @@ async function pollNativeState(label,read,accept,timeout=180000){
   await page.selectOption('#video-size','720x1280');
   await page.selectOption('#video-fps','24');
   await page.click('#video-advanced > summary');
+  assert.equal(await page.locator('#video-renderer').inputValue(),'hyperframes');
+  assert.match(await page.locator('#video-renderer-note').innerText(),/글자와 도형|text and shapes/i);
   await page.selectOption('#video-renderer','remotion');
   for(const provider of ['claude','openai','gemini']){
     await page.selectOption('#video-provider',provider);

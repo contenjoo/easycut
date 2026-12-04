@@ -66,6 +66,10 @@ enum LinkImporter {
                     "--print", "after_move:EC_FILE %(filepath)s",
                     "--print", "before_dl:EC_TITLE %(title)s"]
         if let ff = MediaConverter.ffmpeg { args += ["--ffmpeg-location", ff] }
+        if let node = Tools.bundledDir?.appendingPathComponent("node"),
+           FileManager.default.isExecutableFile(atPath: node.path) {
+            args += ["--js-runtimes", "node:\(node.path)"]
+        }
         switch options.quality {
         case .audio:
             args += ["-f", "ba[ext=m4a]/ba", "-x", "--audio-format", "m4a"]
