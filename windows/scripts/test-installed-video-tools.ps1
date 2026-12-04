@@ -7,7 +7,12 @@ $work = Join-Path ([System.IO.Path]::GetTempPath()) ("easycut-installed-" + [gui
 New-Item -ItemType Directory -Path $work | Out-Null
 if (!$Evidence) { $Evidence = Join-Path $work 'previews' }
 $env:EASYCUT_GENERATION_EVIDENCE = $Evidence
-$env:EASYCUT_GENERATION_RUNTIME = Join-Path $work 'video-runtime-v1'
+# The subsequent native suite links the tested runtime from the evidence directory.
+$env:EASYCUT_GENERATION_RUNTIME = Join-Path $Evidence 'runtime'
+$env:EASYCUT_HYPERFRAMES_RUNTIME = Join-Path $Evidence 'hyperframes-runtime-v1'
+foreach ($runtime in @($env:EASYCUT_GENERATION_RUNTIME, $env:EASYCUT_HYPERFRAMES_RUNTIME)) {
+    if (Test-Path $runtime) { throw "Installed runtime verification needs a fresh directory: $runtime" }
+}
 $env:EASYCUT_GENERATION_RESOURCES = $assets
 $env:EASYCUT_GENERATION_FFMPEG = "$bin/ffmpeg.exe"
 $env:EASYCUT_GENERATION_FFPROBE = "$bin/ffprobe.exe"

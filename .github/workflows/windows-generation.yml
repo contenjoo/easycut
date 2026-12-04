@@ -47,7 +47,7 @@ jobs:
           if ($baseline -notmatch '^[0-9a-f]{40}$') { throw "Invalid source commit" }
           git fetch --no-tags --depth=1 origin $baseline
           if ($LASTEXITCODE -ne 0) { throw "Could not fetch installer source commit" }
-          $productionPaths = @("windows/app/ui","windows/app/src-tauri","windows/crates","windows/Cargo*","windows/app/package*","windows/scripts/install-ffmpeg.ps1","windows/scripts/prepare-video-tools.ps1","Resources/VideoRuntime","Resources/HyperFrames","vendor/licenses",":(exclude)windows/**/tests/**",":(exclude)windows/**/docs/**",":(exclude)windows/**/README*")
+          $productionPaths = @("windows/app/ui","windows/app/scripts","windows/app/src-tauri","windows/crates","windows/Cargo*","windows/app/package*","windows/scripts/install-ffmpeg.ps1","windows/scripts/prepare-video-tools.ps1","Resources/VideoRuntime","Resources/HyperFrames","vendor/licenses",":(exclude)windows/**/tests/**",":(exclude)windows/**/docs/**",":(exclude)windows/**/README*")
           git diff --quiet $baseline HEAD -- $productionPaths
           if ($LASTEXITCODE -ne 0) {
             git diff --name-only $baseline HEAD -- $productionPaths

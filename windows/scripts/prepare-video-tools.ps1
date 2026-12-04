@@ -1,5 +1,6 @@
 # Stage the complete x64 product payload. End users never run this script.
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $resources = "$root/windows/app/src-tauri/resources"
 $cache = Join-Path ([System.IO.Path]::GetTempPath()) 'easycut-windows-build'
@@ -44,18 +45,21 @@ $model = Get-Artifact 'ggml-base.bin' 'https://huggingface.co/ggerganov/whisper.
 $work = Join-Path $cache ([guid]::NewGuid().ToString())
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
-    Expand-Archive -LiteralPath $whisperZip -DestinationPath "$work/whisper"
+    $tar = "$env:SystemRoot/System32/tar.exe"
+    New-Item -ItemType Directory -Path "$work/whisper" | Out-Null
+    & $tar -xf $whisperZip -C "$work/whisper"
+    if ($LASTEXITCODE -ne 0) { throw 'Could not extract whisper.cpp' }
     Get-ChildItem "$work/whisper" -Recurse -File -Include whisper-cli.exe,*.dll | Copy-Item -Destination "$resources/bin"
     Copy-Item -LiteralPath $yt -Destination "$resources/bin/yt-dlp.exe"
     Copy-Item -LiteralPath $model -Destination "$resources/models/ggml-base.bin"
     foreach ($notice in @('whisper.cpp-MIT.txt','Whisper-model-MIT.txt','yt-dlp-Unlicense.txt','yt-dlp-GPL-3.0.txt','yt-dlp-third-party.txt')) {
         Copy-Item "$root/vendor/licenses/$notice" "$resources/licenses"
     }
-    Expand-Archive -LiteralPath $nodeZip -DestinationPath $work
+    & $tar -xf $nodeZip -C $work
+    if ($LASTEXITCODE -ne 0) { throw 'Could not extract Node.js' }
     $node = "$work/node-v$nodeVersion-win-x64"
     Copy-Item "$node/node.exe" "$resources/bin/node.exe"
     Copy-Item "$node/LICENSE" "$resources/licenses/Node-LICENSE.txt"
-    $tar = "$env:SystemRoot/System32/tar.exe"
     foreach ($variant in $specs.Keys) {
         $spec = "$root/Resources/$($specs[$variant])"
         $stage = "$work/$variant"
@@ -68,7 +72,7 @@ try {
         try {
             & "$node/node.exe" "$node/node_modules/npm/bin/npm-cli.js" ci --include=optional --ignore-scripts --no-audit --no-fund --cache "$cache/npm"
             if ($LASTEXITCODE -ne 0) { throw "$variant npm ci failed" }
-            $check = if ($variant -eq 'video') { '@remotion/compositor-win32-x64-msvc/package.json' } else { '@img/sharp-win32-x64/package.json' }
+            $check = if ($variant -eq 'video') { '@remotion/compositor-win32-x64-msvc/remotion.exe' } else { '@img/sharp-win32-x64/lib/*.node' }
             if (!(Test-Path "node_modules/$check" -PathType Leaf)) { throw "Missing native $variant dependency: $check" }
             & $tar -czf "$work/$variant.tgz" node_modules
             if ($LASTEXITCODE -ne 0) { throw "Could not pack $variant" }

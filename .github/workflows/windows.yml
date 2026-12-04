@@ -72,7 +72,7 @@ jobs:
           if ($baseline -notmatch '^[0-9a-f]{40}$') { throw "Missing installer source commit" }
           git fetch --no-tags --depth=1 origin $baseline
           if ($LASTEXITCODE -ne 0) { throw "Could not fetch installer source" }
-          git diff --quiet $baseline HEAD -- "windows/app/ui" "windows/app/src-tauri" "windows/crates" "windows/scripts/prepare-video-tools.ps1" "windows/scripts/install-ffmpeg.ps1" "Resources/VideoRuntime" "Resources/HyperFrames" "vendor/licenses" "windows/Cargo*" "windows/app/package*" ":(exclude)windows/**/tests/**"
+          git diff --quiet $baseline HEAD -- "windows/app/ui" "windows/app/scripts" "windows/app/src-tauri" "windows/crates" "windows/scripts/prepare-video-tools.ps1" "windows/scripts/install-ffmpeg.ps1" "Resources/VideoRuntime" "Resources/HyperFrames" "vendor/licenses" "windows/Cargo*" "windows/app/package*" ":(exclude)windows/**/tests/**"
           if ($LASTEXITCODE -ne 0) { throw "The selected installer and the checked-out Windows product code differ" }
 
           $response = gh api "$api/artifacts?per_page=100" | ConvertFrom-Json
