@@ -150,9 +150,14 @@ Click **Create Previews from Description** to generate four sample frames. Revie
 
 For video creation quality in EasyCut, we currently recommend **Claude Opus 5.5**. Claude supports a Claude Code subscription login or a Claude API key. GPT supports a ChatGPT subscription login or an OpenAI API key. Gemini currently uses an API key. Subscription connections use your account's limits. API keys are stored in your Mac Keychain or Windows Credential Manager, and API charges are separate from subscriptions. The API defaults are `claude-opus-5-5` (Claude), `gpt-6.1-sol` (GPT) and `gemini-3.8-flash` (Gemini); you can enter another supported model name. GPT and Gemini do not require a Claude login.
 
+Open **Advanced Settings › Rendering Method** in the **Create a Video** window.
+
 - **Canvas** draws each frame and can synthesize original music and effects, or make a silent video as requested.
 - **Remotion** creates React-based motion graphics. Its default output is silent; add audio on the timeline.
-- Install Node.js LTS, npm and Google Chrome (Edge also works on Windows). Rendering packages are prepared in the app's support folder on first use. Select Canvas or Remotion under **Advanced Settings**. Mac also supports connecting an existing Remotion project.
+- **HyperFrames (Mac)** animates text and shapes and produces a silent MP4. Describe their sequence and movement, then review the four sample frames. It requires Node.js 22.19 or later, npm, and Chrome or Edge.
+
+Canvas and Remotion require Node.js LTS, npm and Google Chrome (Edge also works on Windows). EasyCut installs rendering packages in its support folder on first use. On Mac you can also connect an existing Remotion project.
+
 - Your description is sent to the selected AI provider. Generated code runs on your computer. The full source video is not uploaded through this workflow, and the generator does not use file/shell tools or personal MCP servers.
 - Code, settings, samples and completed videos are kept in `~/Library/Application Support/EasyCut/generated-videos` on Mac or `%APPDATA%\com.contenjoo.easycut.windows\generated-videos` on Windows. Changing approved code or settings requires new previews. Work continues if you close the sheet; **Stop** cancels it.
 

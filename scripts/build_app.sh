@@ -62,6 +62,8 @@ cat > "$APP/Contents/Resources/en.lproj/InfoPlist.strings" <<'STRINGS'
 STRINGS
 cp "$BIN" "$APP/Contents/MacOS/EasyCut"
 cp "$ROOT/Resources/VideoSkillNotices.txt" "$APP/Contents/Resources/VideoSkillNotices.txt"
+mkdir -p "$APP/Contents/Resources/HyperFrames"
+cp "$ROOT/Resources/HyperFrames/"{package.json,package-lock.json} "$APP/Contents/Resources/HyperFrames/"
 mkdir -p "$APP/Contents/Resources/CameraBackgrounds"
 for preset in studio library loft midnight; do
   install -m 644 "$ROOT/windows/app/ui/camera-backgrounds/presets/$preset.jpg" "$APP/Contents/Resources/CameraBackgrounds/$preset.jpg"

@@ -417,16 +417,24 @@ struct VideoGenerationSheet: View {
         DisclosureGroup(copy("고급 설정", "Advanced Settings"), isExpanded: $showRuntime) {
             VStack(alignment: .leading, spacing: 8) {
                 Picker(copy("제작 방식", "Rendering Method"), selection: $generator.renderer) {
-                    Text(copy("Canvas · 자유 애니메이션", "Canvas · Animation")).tag(VideoGenerator.Renderer.canvas)
-                    Text(copy("Remotion · 모션그래픽", "Remotion · Motion Graphics")).tag(VideoGenerator.Renderer.remotion)
+                    Text("Canvas").tag(VideoGenerator.Renderer.canvas)
+                    Text("Remotion").tag(VideoGenerator.Renderer.remotion)
+                    Text("HyperFrames").tag(VideoGenerator.Renderer.hyperframes)
                 }
                 .pickerStyle(.segmented)
                 .accessibilityLabel(copy("영상 제작 방식", "Video rendering method"))
-                Text(generator.renderer == .canvas
-                     ? copy("장면과 배경음악·효과음을 함께 만들 수 있습니다. 원하는 소리를 설명하거나 무음을 요청하세요.", "Creates animated scenes with optional synthesized music and sound effects. Describe the sound you want or request silence.")
-                     : copy("React 기반 모션그래픽을 만듭니다. 기본 생성물은 무음이며, 완성 후 타임라인에서 소리를 더할 수 있습니다.", "Creates React-based motion graphics. Generated videos are silent by default; you can add audio on the timeline."))
+                switch generator.renderer {
+                case .canvas:
+                    Text(copy("장면과 배경음악·효과음을 함께 만들 수 있습니다. 원하는 소리를 설명하거나 무음을 요청하세요.", "Creates animated scenes with optional synthesized music and sound effects. Describe the sound you want or request silence."))
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text(copy(
+                        "Node.js·npm과 Google Chrome이 필요합니다. Canvas 도구는 처음 한 번 자동으로 준비하며, 생성한 장면은 별도 작업 폴더에 저장합니다.",
+                        "Node.js, npm and Google Chrome are required. Canvas tools are prepared on first use, and generated scenes are saved in a separate job folder."
+                    ))
                     .font(.caption).foregroundStyle(.secondary)
-                if generator.renderer == .remotion {
+                case .remotion:
+                    Text(copy("React 기반 모션그래픽을 만듭니다. 기본 생성물은 무음이며, 완성 후 타임라인에서 소리를 더할 수 있습니다.", "Creates React-based motion graphics. Generated videos are silent by default. You can add audio on the timeline."))
+                        .font(.caption).foregroundStyle(.secondary)
                     Text(copy("기존 Remotion 프로젝트 폴더 (선택)", "Existing Remotion project folder (optional)"))
                         .font(.caption.weight(.semibold))
                     HStack {
@@ -440,12 +448,13 @@ struct VideoGenerationSheet: View {
                         "Remotion tools are prepared on first use. Node.js is required. You can optionally select an existing project containing node_modules."
                     ))
                     .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Text(copy(
-                        "Node.js·npm과 Google Chrome이 필요합니다. Canvas 도구는 처음 한 번 자동으로 준비하며, 생성한 장면은 별도 작업 폴더에 저장합니다.",
-                        "Node.js, npm and Google Chrome are required. Canvas tools are prepared on first use, and generated scenes are saved in a separate job folder."
-                    ))
-                    .font(.caption).foregroundStyle(.secondary)
+                case .hyperframes:
+                    Text(copy("글자와 도형의 등장 순서와 움직임을 설명하면 HTML로 무음 모션그래픽을 만듭니다. 소리는 타임라인에서 추가할 수 있습니다.",
+                              "Describe when text and shapes should appear and how they should move. HyperFrames creates a silent HTML animation. You can add audio on the timeline."))
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text(copy("Node.js 22.19 이상과 npm, Chrome 또는 Edge가 필요합니다. 처음 사용할 때 EasyCut이 HyperFrames를 앱 전용 폴더에 설치합니다.",
+                              "Requires Node.js 22.19 or later, npm, and Chrome or Edge. EasyCut installs HyperFrames in its support folder on first use."))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
             .padding(.top, 10)

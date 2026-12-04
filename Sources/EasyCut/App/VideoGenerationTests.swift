@@ -190,6 +190,16 @@ extension SelfTest {
         check(fenced.source == canvasSource.source, "Claude result의 JSON 코드블록 해석")
         let remotion = try GeneratedVideoSource.decode(response(remotionSource.source), renderer: .remotion)
         check(remotion.source == remotionSource.source, "react·remotion만 쓰는 기본 컴포넌트 허용")
+        let motionScene = #"""
+        {"background":"#17223d","layers":[
+          {"kind":"ellipse","color":"#ffbb00","x":10,"y":35,"width":15,"height":15,"toX":75,"toY":35,"start":0,"end":1},
+          {"kind":"text","text":"이지컷","color":"#ffffff","fontSize":8,"x":5,"y":65,"width":90,"height":20}
+        ]}
+        """#
+        let motionSource = try GeneratedVideoSource.decode(response(motionScene, title: "이지컷 HyperFrames 기술 검증"), renderer: .hyperframes)
+        rejects("HyperFrames 장면의 지원하지 않는 레이어 거절") {
+            _ = try GeneratedVideoSource.decode(response(motionScene.replacingOccurrences(of: "ellipse", with: "unknown")), renderer: .hyperframes)
+        }
 
         rejects("잘못된 JSON 응답 거절") { _ = try GeneratedVideoSource.decode("{broken", renderer: .canvas) }
         rejects("필수 source 없는 응답 거절") { _ = try GeneratedVideoSource.decode(json(["title": "누락"]), renderer: .canvas) }
@@ -229,8 +239,16 @@ extension SelfTest {
             print("  ⏭ 렌더 통합 검사 생략: EASYCUT_GENERATION_RUNTIME에 설치된 런타임 경로를 지정하세요.")
             return
         }
-        let runtime = URL(fileURLWithPath: runtimePath, isDirectory: true)
-        let modules = runtime.lastPathComponent == "node_modules" ? runtime : runtime.appendingPathComponent("node_modules", isDirectory: true)
+        func runtimeModules(_ url: URL) -> URL {
+            url.lastPathComponent == "node_modules" ? url : url.appendingPathComponent("node_modules", isDirectory: true)
+        }
+        let modules = runtimeModules(URL(fileURLWithPath: runtimePath, isDirectory: true))
+        let motionRuntime = ProcessInfo.processInfo.environment["EASYCUT_HYPERFRAMES_RUNTIME"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? modules.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("hyperframes-runtime-v1", isDirectory: true)
+        let motionModules = runtimeModules(motionRuntime)
+        guard HyperFramesRuntime.isReady(modules: motionModules) else {
+            throw MediaError.failed("HyperFrames 통합 검사에 사용할 EasyCut 런타임 폴더를 EASYCUT_HYPERFRAMES_RUNTIME으로 지정하세요.")
+        }
         let ffmpegOverride = ProcessInfo.processInfo.environment["EASYCUT_GENERATION_FFMPEG"]?.trimmingCharacters(in: .whitespacesAndNewlines)
         let selectedFFmpeg = (ffmpegOverride?.isEmpty == false ? ffmpegOverride : nil) ?? Tools.find("ffmpeg") ?? VideoGenerationJob.executable("ffmpeg")
         guard FileManager.default.fileExists(atPath: modules.appendingPathComponent("puppeteer-core/package.json").path),
@@ -247,17 +265,22 @@ extension SelfTest {
         }
 
         print("영상 생성: 실제 브라우저 미리보기·2초 기술 검증 영상")
-        for (renderer, source) in [(VideoGenerator.Renderer.canvas, canvasSource), (.remotion, remotionSource)] {
+        let fixtures: [(renderer: VideoGenerator.Renderer, source: GeneratedVideoSource, modules: URL, files: [String])] = [
+            (.canvas, canvasSource, modules, ["scene.js", "canvas-render.cjs"]),
+            (.remotion, remotionSource, modules, ["Scene.tsx", "entry.tsx"]),
+            (.hyperframes, motionSource, motionModules, ["motion/index.html", "motion/gsap.min.js"]),
+        ]
+        for (renderer, source, rendererModules, sceneFiles) in fixtures {
             let spec = request(renderer: renderer)
             let jobDir = dir.appendingPathComponent("video-generation-\(renderer.rawValue)-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: jobDir, withIntermediateDirectories: true)
-            try FileManager.default.createSymbolicLink(at: jobDir.appendingPathComponent("node_modules"), withDestinationURL: modules)
+            try FileManager.default.createSymbolicLink(at: jobDir.appendingPathComponent("node_modules"), withDestinationURL: rendererModules)
             try JSONEncoder().encode(spec).write(to: jobDir.appendingPathComponent("request.json"), options: .atomic)
             let skillManifest = jobDir.appendingPathComponent("applied-skills.json")
             try JSONEncoder().encode(selectedSkills).write(to: skillManifest, options: .atomic)
             try VideoGenerationJob.writeSource(source, request: spec, directory: jobDir)
             let job = VideoGenerationJob(request: spec, directory: jobDir, node: node, browser: browser, ffmpeg: ffmpeg)
-            let files = ["request.json", "source.json", "applied-skills.json"] + (renderer == .canvas ? ["scene.js", "canvas-render.cjs"] : ["Scene.tsx", "entry.tsx"])
+            let files = ["request.json", "source.json", "applied-skills.json"] + sceneFiles
             let originalFiles = try files.map { try Data(contentsOf: jobDir.appendingPathComponent($0)) }
 
             try await job.makePreviews(process: GenerationProcess())
@@ -279,12 +302,15 @@ extension SelfTest {
             let asset = try await MediaProbe.probe(output)
             check(asset.kind == .video && Int(asset.width) == 640 && Int(asset.height) == 640 && abs(asset.duration - 2) < 0.07,
                   "\(renderer.rawValue): 실제 MP4 길이 2초·크기 640×640 일치")
-            check(asset.hasAudio == (renderer == .canvas), "\(renderer.rawValue): Canvas 합성 오디오·Remotion 무음 계약 일치")
+            check(asset.hasAudio == (renderer == .canvas), "\(renderer.rawValue): 요청한 오디오 트랙 구성 일치")
             let finalFiles = try files.map { try Data(contentsOf: jobDir.appendingPathComponent($0)) }
             check(originalFiles == finalFiles, "\(renderer.rawValue): 확인한 코드와 설정을 변경 없이 전체 렌더링")
             let retainedPreviews = try job.previews.map { try Data(contentsOf: $0) }
             check(previewData == retainedPreviews, "\(renderer.rawValue): 전체 렌더링 뒤에도 승인용 샘플 보존")
             try await VideoGenerationJob.validateOutput(output, request: spec)
+            if renderer == .hyperframes {
+                try await checkHyperFramesMotion(previews: job.previews, video: output, request: spec)
+            }
             let wrongSize = request(renderer: renderer, width: 642)
             do {
                 try await VideoGenerationJob.validateOutput(output, request: wrongSize)
@@ -309,7 +335,7 @@ extension SelfTest {
             try approvedManifest.write(to: skillManifest, options: .atomic)
 
             // A manual edit after approval must be rejected before a new render starts.
-            let changedFile = jobDir.appendingPathComponent(renderer == .canvas ? "scene.js" : "Scene.tsx")
+            let changedFile = jobDir.appendingPathComponent(sceneFiles[0])
             let approvedSource = try Data(contentsOf: changedFile)
             let approvedOutput = try Data(contentsOf: output)
             var editedSource = approvedSource
@@ -325,6 +351,41 @@ extension SelfTest {
             check(unchangedOutput == approvedOutput, "\(renderer.rawValue): 승인되지 않은 코드로 기존 영상 덮어쓰지 않음")
             try approvedSource.write(to: changedFile, options: .atomic)
         }
+    }
+
+    /// Track the yellow ellipse so valid-looking PNGs or a correctly encoded but frozen MP4 cannot pass.
+    private static func checkHyperFramesMotion(previews: [URL], video: URL, request: VideoGenerationRequest) async throws {
+        func yellowCenter(_ bitmap: NSBitmapImageRep) throws -> Double {
+            var sum = 0, count = 0
+            for y in stride(from: 0, to: bitmap.pixelsHigh, by: max(1, bitmap.pixelsHigh / 32)) {
+                for x in stride(from: 0, to: bitmap.pixelsWide, by: max(1, bitmap.pixelsWide / 32)) {
+                    guard let rgb = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
+                          rgb.redComponent > 0.75, rgb.greenComponent > 0.45, rgb.blueComponent < 0.32 else { continue }
+                    sum += x
+                    count += 1
+                }
+            }
+            guard count > 0 else { throw MediaError.failed("HyperFrames 테스트 장면의 노란 원을 찾지 못했습니다.") }
+            return Double(sum) / Double(count * bitmap.pixelsWide)
+        }
+
+        let frames = AVAssetImageGenerator(asset: AVURLAsset(url: video))
+        frames.requestedTimeToleranceBefore = .zero
+        frames.requestedTimeToleranceAfter = .zero
+        var centers: [Double] = []
+        for (preview, fraction) in zip(previews, [0.1, 0.35, 0.6, 0.85]) {
+            guard let image = NSBitmapImageRep(data: try Data(contentsOf: preview)) else {
+                throw MediaError.failed("HyperFrames 테스트 미리보기를 읽지 못했습니다.")
+            }
+            let frame = Int64(Double(request.frames) * fraction)
+            let decoded = try await frames.image(at: CMTime(value: frame, timescale: Int32(request.fps))).image
+            let previewX = try yellowCenter(image)
+            let outputX = try yellowCenter(NSBitmapImageRep(cgImage: decoded))
+            check(abs(previewX - outputX) < 0.06, "hyperframes: \(frame)번째 MP4 프레임의 도형 위치가 미리보기와 일치")
+            centers.append(outputX)
+        }
+        check(zip(centers, centers.dropFirst()).allSatisfy { first, next in next > first + 0.03 },
+              "hyperframes: 최종 영상에서 노란 원이 오른쪽으로 이동")
     }
 
     @MainActor

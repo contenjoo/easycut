@@ -146,9 +146,14 @@ EasyCut의 현재 권장 모델은 **Claude Opus 5.5**입니다. Claude는 Claud
 
 **제작 스킬 자동 적용**은 기본으로 켜져 있습니다. 선택한 AI가 설명의 의미를 보고 제품·브랜드 모션, 설명, 타이포, 데이터, 입자·패턴 등 **5개**의 검토된 지침 중 필요한 것만 최대 3개 골라 적용합니다. 미리보기와 함께 적용한 스킬·선택 이유·원본 링크를 확인할 수 있고, 자동 적용을 끌 수도 있습니다. X에서 공유된 Bang Motion 등을 현재 Canvas/Remotion 환경에 맞게 변형한 고정 카탈로그이며, 생성 중 X를 검색하거나 외부 스크립트를 설치하지 않습니다. 원본과 사용 조건은 [영상 스킬 기록](docs/VIDEO-SKILLS-2026-10-30.md)에 정리했습니다.
 
+**영상 만들기 › 고급 설정 › 제작 방식**에서 사용할 도구를 선택합니다.
+
 - **Canvas**: 사용자가 설명한 스타일로 장면을 프레임마다 그립니다. 배경음악과 효과음도 코드로 합성합니다.
 - **Remotion**: React 기반 모션그래픽을 만듭니다. 기본 생성물은 무음이며, 타임라인에서 음성·음악을 더할 수 있습니다.
-- 선택한 AI의 본인 계정·API 키와 Node.js LTS·npm, Google Chrome(Windows에서는 Edge도 가능)이 필요합니다. GPT·Gemini API는 Claude 로그인 없이 사용할 수 있습니다. 렌더링 패키지는 처음 한 번 앱 전용 폴더에 준비합니다. 제작 방식은 접힌 **고급 설정**에서 선택합니다. Mac에서는 기존 Remotion 프로젝트도 연결할 수 있습니다.
+- **HyperFrames (Mac)**는 글자와 도형을 움직여 무음 MP4를 만듭니다. 등장 순서와 움직임을 설명한 뒤 미리보기 4장에서 확인하세요. Node.js 22.19 이상과 npm, Chrome 또는 Edge가 필요합니다.
+
+선택한 AI의 본인 계정이나 API 키를 연결하세요. Canvas와 Remotion에는 Node.js LTS·npm과 Google Chrome이 필요합니다(Windows에서는 Edge도 가능). 앱이 처음 사용할 때 렌더링 패키지를 앱 전용 폴더에 설치합니다. Mac에서는 기존 Remotion 프로젝트도 연결할 수 있습니다.
+
 - 입력한 설명은 선택한 AI 공급자에 전송됩니다. 생성된 코드는 사용자의 컴퓨터에서 실행하며 원본 영상 전체는 보내지 않습니다. 생성기는 편집용 AI와 별도로 실행하며 파일·명령 도구나 개인 MCP를 사용하지 않습니다.
 - 코드·설정·샘플·완성 영상은 Mac의 `~/Library/Application Support/EasyCut/generated-videos`, Windows의 `%APPDATA%\com.contenjoo.easycut.windows\generated-videos`에 보관됩니다. 샘플 확인 이후 코드나 설정이 바뀌면 전체 렌더링 전에 새 샘플이 필요합니다. 창을 닫아도 작업은 계속되며 **중지**로 취소할 수 있습니다.
 

@@ -74,6 +74,10 @@ struct GeneratedVideoSource: Codable {
         guard !value.title.isEmpty, value.title.count <= 200, (30...120_000).contains(value.source.utf8.count) else {
             throw MediaError.failed("AI가 반환한 영상 코드가 비어 있거나 너무 큽니다. 설명을 줄여 다시 시도하세요.")
         }
+        if renderer == .hyperframes {
+            _ = try HyperFramesScene.decode(value.source)
+            return value
+        }
         // A contract check for common generation mistakes, not an OS security sandbox.
         let forbidden = #"\b(fetch|XMLHttpRequest|WebSocket|Worker|require|eval)\s*\(|\b(child_process|node:|process\.|import\s*\()"#
         guard value.source.range(of: forbidden, options: .regularExpression) == nil else {
@@ -107,9 +111,15 @@ struct GeneratedVideoSource: Codable {
 @MainActor
 final class VideoGenerator: ObservableObject {
     enum Renderer: String, CaseIterable, Identifiable, Codable {
-        case canvas, remotion
+        case canvas, remotion, hyperframes
         var id: String { rawValue }
-        var title: String { self == .canvas ? "자유 애니메이션 (Canvas)" : "모션그래픽 (Remotion)" }
+        var title: String {
+            switch self {
+            case .canvas: return "자유 애니메이션 (Canvas)"
+            case .remotion: return "모션그래픽 (Remotion)"
+            case .hyperframes: return "모션그래픽 (HyperFrames)"
+            }
+        }
     }
 
     @Published var renderer: Renderer = .canvas
@@ -309,22 +319,12 @@ struct VideoGenerationJob {
                         NSHomeDirectory() + "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
         guard let browser = browsers.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { throw MediaError.failed("샘플과 영상 렌더링에 Google Chrome이 필요합니다. Chrome을 설치한 뒤 다시 시도하세요.") }
         guard let ffmpeg = Tools.find("ffmpeg") ?? executable("ffmpeg") else { throw MediaError.failed("FFmpeg가 필요합니다. EasyCut 내장 도구를 확인하세요.") }
-        let managed = AppPaths.support.appendingPathComponent("video-runtime-v1", isDirectory: true)
-        let selected = request.renderer == .remotion ? remotionProject.trimmingCharacters(in: .whitespacesAndNewlines) : ""
-        let runtime = selected.isEmpty ? managed : URL(fileURLWithPath: (selected as NSString).expandingTildeInPath, isDirectory: true)
-        let modules = runtime.appendingPathComponent("node_modules", isDirectory: true)
-        if selected.isEmpty && !managedRuntimeReady(modules: modules) {
-            await status("처음 사용할 렌더링 도구를 준비하는 중…")
-            try FileManager.default.createDirectory(at: runtime, withIntermediateDirectories: true)
-            try VideoGenerationRuntime.package.write(to: runtime.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
-            _ = try await process.run(npm, ["install", "--ignore-scripts", "--no-audit", "--no-fund", "--cache", managed.appendingPathComponent("npm-cache").path], directory: runtime, timeout: 600)
-            guard managedRuntimeReady(modules: modules) else {
-                throw MediaError.failed("렌더링 도구 준비가 끝나지 않았습니다. 다시 시도하면 필요한 도구를 복구합니다.")
-            }
-        }
-        let cli = modules.appendingPathComponent("@remotion/cli/remotion-cli.js")
-        guard FileManager.default.fileExists(atPath: cli.path), FileManager.default.fileExists(atPath: modules.appendingPathComponent("react/package.json").path) else {
-            throw MediaError.failed("선택한 Remotion 폴더에 설치된 @remotion/cli와 react가 없습니다. 경로를 비우면 EasyCut이 도구를 준비합니다.")
+        let modules: URL
+        if request.renderer == .hyperframes {
+            await status("HyperFrames 렌더링 도구를 준비하는 중…")
+            modules = try await HyperFramesRuntime.prepare(process: process, node: node, npm: npm)
+        } else {
+            modules = try await prepareVideoRuntime(request: request, remotionProject: remotionProject, process: process, npm: npm, status: status)
         }
         let directory = AppPaths.support.appendingPathComponent("generated-videos/\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -351,7 +351,7 @@ struct VideoGenerationJob {
         } else { selection = .disabled }
         try JSONEncoder().encode(selection).write(to: directory.appendingPathComponent("applied-skills.json"), options: .atomic)
         let artist = request.provider == .claude ? "Claude Opus 5.5" : request.provider.title
-        await status("\(artist)가 장면과 소리 코드를 작성하는 중…")
+        await status(request.renderer == .hyperframes ? "\(artist)가 모션그래픽 장면을 구성하는 중…" : "\(artist)가 장면과 소리 코드를 작성하는 중…")
         let output = try await generateText(generationPrompt(request, selection: selection), maxTokens: 16384)
         let resultName = request.provider == .claude && request.access == .subscription ? "claude-result.json" : "ai-result.json"
         try output.write(to: directory.appendingPathComponent(resultName), atomically: true, encoding: .utf8)
@@ -361,6 +361,28 @@ struct VideoGenerationJob {
         await status("샘플 프레임 4장을 그리는 중…")
         try await job.makePreviews(process: process)
         return job
+    }
+
+    private static func prepareVideoRuntime(request: VideoGenerationRequest, remotionProject: String, process: GenerationProcess,
+                                            npm: String, status: @MainActor (String) -> Void) async throws -> URL {
+        let managed = AppPaths.support.appendingPathComponent("video-runtime-v1", isDirectory: true)
+        let selected = request.renderer == .remotion ? remotionProject.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        let runtime = selected.isEmpty ? managed : URL(fileURLWithPath: (selected as NSString).expandingTildeInPath, isDirectory: true)
+        let modules = runtime.appendingPathComponent("node_modules", isDirectory: true)
+        if selected.isEmpty && !managedRuntimeReady(modules: modules) {
+            await status("처음 사용할 렌더링 도구를 준비하는 중…")
+            try FileManager.default.createDirectory(at: runtime, withIntermediateDirectories: true)
+            try VideoGenerationRuntime.package.write(to: runtime.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
+            _ = try await process.run(npm, ["install", "--ignore-scripts", "--no-audit", "--no-fund", "--cache", managed.appendingPathComponent("npm-cache").path], directory: runtime, timeout: 600)
+            guard managedRuntimeReady(modules: modules) else {
+                throw MediaError.failed("렌더링 도구 준비가 끝나지 않았습니다. 다시 시도하면 필요한 도구를 복구합니다.")
+            }
+        }
+        let cli = modules.appendingPathComponent("@remotion/cli/remotion-cli.js")
+        guard FileManager.default.fileExists(atPath: cli.path), FileManager.default.fileExists(atPath: modules.appendingPathComponent("react/package.json").path) else {
+            throw MediaError.failed("선택한 Remotion 폴더에 설치된 @remotion/cli와 react가 없습니다. 경로를 비우면 EasyCut이 도구를 준비합니다.")
+        }
+        return modules
     }
 
     static func claudeArguments(directory: URL, model: String = VideoGenerationProvider.claude.defaultModel) -> [String] {
@@ -402,10 +424,13 @@ struct VideoGenerationJob {
 
     static func writeSource(_ source: GeneratedVideoSource, request: VideoGenerationRequest, directory: URL) throws {
         try JSONEncoder().encode(source).write(to: directory.appendingPathComponent("source.json"), options: .atomic)
-        if request.renderer == .canvas {
+        switch request.renderer {
+        case .canvas:
             try source.source.write(to: directory.appendingPathComponent("scene.js"), atomically: true, encoding: .utf8)
             try VideoGenerationRuntime.canvasRunner.write(to: directory.appendingPathComponent("canvas-render.cjs"), atomically: true, encoding: .utf8)
-        } else {
+        case .hyperframes:
+            try HyperFramesScene.decode(source.source).write(request: request, directory: directory)
+        case .remotion:
             try source.source.write(to: directory.appendingPathComponent("Scene.tsx"), atomically: true, encoding: .utf8)
             try VideoGenerationRuntime.remotionEntry(request).write(to: directory.appendingPathComponent("entry.tsx"), atomically: true, encoding: .utf8)
         }
@@ -450,9 +475,12 @@ struct VideoGenerationJob {
     }
 
     func makePreviews(process: GenerationProcess) async throws {
-        if request.renderer == .canvas {
+        switch request.renderer {
+        case .canvas:
             _ = try await process.run(node, ["canvas-render.cjs", "preview", browser, ffmpeg], directory: directory, timeout: 180)
-        } else {
+        case .hyperframes:
+            try await hyperFramesPreviews(process: process)
+        case .remotion:
             for (index, fraction) in [0.1, 0.35, 0.6, 0.85].enumerated() {
                 let port = try Self.availableRemotionPort()
                 _ = try await process.run(node, ["node_modules/@remotion/cli/remotion-cli.js", "still", "entry.tsx", "EasyCutGenerated", previews[index].path,
@@ -472,9 +500,12 @@ struct VideoGenerationJob {
             return output
         }
         let pending = directory.appendingPathComponent("render-pending.mp4")
-        if request.renderer == .canvas {
+        switch request.renderer {
+        case .canvas:
             _ = try await process.run(node, ["canvas-render.cjs", "render", browser, ffmpeg], directory: directory, timeout: 1800)
-        } else {
+        case .hyperframes:
+            try await renderHyperFrames(to: pending, process: process)
+        case .remotion:
             let port = try Self.availableRemotionPort()
             _ = try await process.run(node, ["node_modules/@remotion/cli/remotion-cli.js", "render", "entry.tsx", "EasyCutGenerated", pending.path,
                                              "--codec=h264", "--pixel-format=yuv420p", "--color-space=bt709", "--image-format=png", "--crf=20", "--concurrency=2",
@@ -488,7 +519,12 @@ struct VideoGenerationJob {
     }
 
     private func sourceFingerprint() throws -> String {
-        var files = request.renderer == .canvas ? ["request.json", "scene.js", "canvas-render.cjs"] : ["request.json", "Scene.tsx", "entry.tsx"]
+        var files: [String]
+        switch request.renderer {
+        case .canvas: files = ["request.json", "scene.js", "canvas-render.cjs"]
+        case .remotion: files = ["request.json", "Scene.tsx", "entry.tsx"]
+        case .hyperframes: files = ["request.json", "motion/index.html", "motion/gsap.min.js"]
+        }
         // Old approved jobs remain renderable; new jobs also freeze the selected instructions and provenance.
         if FileManager.default.fileExists(atPath: directory.appendingPathComponent("applied-skills.json").path) { files.append("applied-skills.json") }
         var hash = SHA256()
@@ -508,14 +544,19 @@ struct VideoGenerationJob {
     }
 
     static func generationPrompt(_ r: VideoGenerationRequest, selection: VideoSkillSelection? = nil) -> String {
-        let contract = r.renderer == .canvas ? """
+        let contract: String
+        switch r.renderer {
+        case .canvas: contract = """
         Write plain browser JavaScript, no imports/exports. Canvas globals are canvas, ctx, W=\(r.width), H=\(r.height), FPS=\(r.fps), DURATION=\(r.duration).
         Define top-level function frame(i) which draws the complete frame on ctx. Time=i/FPS. Every frame must be deterministic and independent of previous calls. Use seededRandom(number) or mathematical seeded noise, never Math.random, Date, timers or animation loops. Four frames will be drawn out of order for approval before the full render.
         Define top-level function audio(t) returning mono number or [left,right] floats in -0.8...0.8. Follow the user's sound direction first: for a silent video, return 0; for effects only, do not add music. Otherwise synthesize original music and/or effects suited to the requested subject, mood, genre and instruments using mathematical oscillators and seeded noise. Do not force melody, bass or percussion when not suited to the brief. Match requested effects to visible events using the same seconds. This function is called at 44100Hz; no allocation-heavy work or mutable state. Fade sound in/out. Avoid harsh continuous high frequencies. No external sound files or WebAudio scheduling.
         Use Canvas 2D paths, transforms, gradients, patterns, stroke/fill and system fonts ('Apple SD Gothic Neo', sans-serif for Korean). The user's subject, visual style, colors, camera, text and movement determine the scene. Choose drawing techniques, palette and composition for this particular brief instead of reusing a fixed template. Draw the requested subject directly; only if a real place is requested, make its landmarks recognizable. Keep requested text inside safe margins; honor requests for no text. Render the entire requested length with intentional movement and composition.
-        """ : """
+        """
+        case .remotion: contract = """
         Write one TSX file with a default-exported React component. Import only from react and remotion. Use useCurrentFrame(), useVideoConfig(), interpolate(), spring() and SVG/HTML/CSS to animate. Total frames=\(r.frames), fps=\(r.fps), size=\(r.width)x\(r.height). No Composition or registerRoot (the app owns those). No external assets, staticFile(), remote fonts, network, timers, useEffect or nondeterministic Math.random. Use system Korean fonts. This renderer produces a silent motion graphic; never claim it includes narration, music or recorded audio.
         """
+        case .hyperframes: contract = HyperFramesScene.prompt
+        }
         return """
         You are the video artist collaborating inside EasyCut. Return ONLY a JSON object {"title":"short title","source":"complete source code"}. Keep the complete source compact, under 150 lines with reusable drawing helpers. No explanation or markdown. Do not call tools or give shell commands. No filesystem, credentials, network, remote libraries or machine access. The source only draws the requested animation\(r.renderer == .canvas ? " and synthesizes original sound" : "").
         Length \(r.duration) seconds; resolution \(r.width)x\(r.height); \(r.fps) fps.
