@@ -24,9 +24,9 @@ struct AIPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: "sparkles").foregroundStyle(.purple)
-                Text("AI 편집").font(.headline)
-                Spacer()
+                Image(systemName: "sparkles").foregroundStyle(Theme.accentColor)
+                Text("AI 편집").font(.headline).fixedSize()
+                Spacer(minLength: 0)
                 Menu {
                     Section("모델") {
                         if ai.backend == .gemini {
@@ -53,10 +53,9 @@ struct AIPanel: View {
                     }
                 } label: {
                     Text(L(ai.currentModelName) + (ai.backend == .gemini || ai.effort == .auto ? "" : " · " + (L(ai.effort.label).components(separatedBy: " ").first ?? "")))
-                        .font(.caption)
+                        .font(.caption).lineLimit(1).truncationMode(.middle)
                 }
                 .menuStyle(.borderlessButton)
-                .fixedSize()
                 .help(L("모델과 추론 강도 선택") + " (" + L(ai.backend.rawValue) + ")")
                 Menu {
                     Picker("연결 방식", selection: $ai.backend) {
@@ -64,12 +63,13 @@ struct AIPanel: View {
                     }
                     Divider()
                     Button("계정 연결 관리…") { showConnect = true }
-                    Button(ai.backend == .gemini ? "Gemini 키 설정…" : "Claude API 키 설정…") { showKey = true }
+                    Button(L(ai.backend == .gemini ? "Gemini 키 설정…" : "Claude API 키 설정…")) { showKey = true }
                     Button("Gemini 무료 한도로 시작하기") { ai.backend = .gemini }
                     Divider()
                     Button("대화 지우기") { ai.reset() }
                 } label: { Image(systemName: "gearshape") }
                     .menuStyle(.borderlessButton).fixedSize()
+                    .accessibilityLabel("계정 연결 관리…")
             }
             .padding(10)
             Divider()
@@ -84,37 +84,41 @@ struct AIPanel: View {
             if ai.backend == .gemini && !ai.hasGeminiKey {
                 ScrollView { GeminiSetup(ai: ai).padding(12) }
             } else if ai.backend != .api && ai.backend != .gemini && !ai.ready {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("AI로 편집하려면 계정을 연결하세요").font(.callout.weight(.semibold))
-                    Text("쓰고 있는 구독 계정으로 로그인하면 API 키 없이 바로 쓸 수 있습니다. 필요한 프로그램은 자동으로 설치됩니다.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    AgentLoginButtons(ai: ai)
-                    Button("구독 없이 Gemini 무료 한도로 시작") { ai.backend = .gemini }
-                        .buttonStyle(.borderedProminent)
-                    Divider()
-                    Button("Claude API 키로 쓰기") { ai.backend = .api }.controlSize(.small)
-                    Spacer()
-                }
-                .padding(12)
-            } else if ai.backend == .api && !ai.hasKey {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("말로 편집하려면 Claude API 키가 필요합니다.").font(.callout.weight(.semibold))
-                    Text("console.anthropic.com 에서 키를 만든 뒤 아래에 붙여 넣으세요. 키는 이 Mac의 키체인에만 저장됩니다.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    SecureField("sk-ant-…", text: $keyInput)
-                        .textFieldStyle(.roundedBorder)
-                    HStack {
-                        Button("저장") { ai.setKey(keyInput); keyInput = "" }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("AI로 편집하려면 계정을 연결하세요").font(.callout.weight(.semibold))
+                        Text("쓰고 있는 구독 계정으로 로그인하면 API 키 없이 바로 쓸 수 있습니다. 필요한 프로그램은 자동으로 설치됩니다.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        AgentLoginButtons(ai: ai)
+                        Button("구독 없이 Gemini 무료 한도로 시작") { ai.backend = .gemini }
                             .buttonStyle(.borderedProminent)
-                            .disabled(keyInput.count < 20)
-                        Button("키 발급 페이지 열기") { NSWorkspace.shared.open(URL(string: "https://console.anthropic.com/settings/keys")!) }
+                        Divider()
+                        Button("Claude API 키로 쓰기") { ai.backend = .api }.controlSize(.small)
                     }
-                    Divider()
-                    Text("또는 구독 계정으로 로그인해서 쓸 수 있습니다.").font(.caption).foregroundStyle(.secondary)
-                    AgentLoginButtons(ai: ai)
-                    Spacer()
+                    .padding(12)
                 }
-                .padding(12)
+                .frame(maxHeight: .infinity)
+            } else if ai.backend == .api && !ai.hasKey {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("말로 편집하려면 Claude API 키가 필요합니다.").font(.callout.weight(.semibold))
+                        Text("console.anthropic.com 에서 키를 만든 뒤 아래에 붙여 넣으세요. 키는 이 Mac의 키체인에만 저장됩니다.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        SecureField("sk-ant-…", text: $keyInput)
+                            .textFieldStyle(.roundedBorder)
+                        HStack {
+                            Button("저장") { ai.setKey(keyInput); keyInput = "" }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(keyInput.count < 20)
+                            Button("키 발급 페이지 열기") { NSWorkspace.shared.open(URL(string: "https://console.anthropic.com/settings/keys")!) }
+                        }
+                        Divider()
+                        Text("또는 구독 계정으로 로그인해서 쓸 수 있습니다.").font(.caption).foregroundStyle(.secondary)
+                        AgentLoginButtons(ai: ai)
+                    }
+                    .padding(12)
+                }
+                .frame(maxHeight: .infinity)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -130,9 +134,12 @@ struct AIPanel: View {
                                     Text("이렇게 말해 보세요").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                                     ForEach(Self.examples, id: \.self) { ex in
                                         Button { ai.send(ex) } label: {
-                                            Text(L(ex)).font(.callout).frame(maxWidth: .infinity, alignment: .leading)
+                                            Text(L(ex)).font(.callout).multilineTextAlignment(.leading)
+                                                .padding(.horizontal, 9).frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                                                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 7))
+                                                .contentShape(Rectangle())
                                         }
-                                        .buttonStyle(.bordered)
+                                        .buttonStyle(.plain)
                                     }
                                 }
                             }
@@ -183,9 +190,11 @@ struct AIPanel: View {
                         .focused($focused)
                         .onSubmit(submit)
                         .padding(8)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
+                        .background(Theme.inspectorInset, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(focused ? Theme.accentColor : Theme.inspectorBorder) }
                     Button(action: submit) { Image(systemName: "arrow.up.circle.fill").font(.title2) }
                         .buttonStyle(.borderless)
+                        .accessibilityLabel("보내기")
                         .disabled(input.trimmingCharacters(in: .whitespaces).isEmpty || ai.busy)
                         .keyboardShortcut(.return, modifiers: [.command])
                 }
@@ -448,18 +457,20 @@ struct GeminiSetup: View {
             Text("대본·파일 이름·화면에서 읽은 글자 등 편집에 필요한 정보가 Google에 전송될 수 있습니다. 무료 서비스의 입력은 제품 개선에 쓰일 수 있으니 개인정보가 있는 자료는 주의해 주세요. 원본 영상 전체를 이 연결로 업로드하지는 않습니다.")
                 .font(.caption).foregroundStyle(.secondary)
             SecureField("Gemini API 키 붙여넣기", text: $key).textFieldStyle(.roundedBorder)
-            HStack {
+            VStack(alignment: .leading, spacing: 8) {
                 Button("키 저장 후 연결 확인") {
                     if ai.setGeminiKey(key) { key = ""; Task { await ai.checkGeminiConnection() } }
                 }
                     .buttonStyle(.borderedProminent)
                     .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).count < 20 || ai.geminiChecking)
-                if ai.hasGeminiKey {
-                    Button("연결 확인") { Task { await ai.checkGeminiConnection() } }.disabled(ai.geminiChecking)
-                    Button("키 삭제", role: .destructive) { ai.setGeminiKey("") }
-                        .disabled(ai.geminiChecking)
+                HStack {
+                    if ai.hasGeminiKey {
+                        Button("연결 확인") { Task { await ai.checkGeminiConnection() } }.disabled(ai.geminiChecking)
+                        Button("키 삭제", role: .destructive) { ai.setGeminiKey("") }
+                            .disabled(ai.geminiChecking)
+                    }
+                    if ai.geminiChecking { ProgressView().controlSize(.small) }
                 }
-                if ai.geminiChecking { ProgressView().controlSize(.small) }
             }
             Text("키는 이 Mac의 키체인에만 저장합니다. 연결 확인도 API 한도를 사용합니다.")
                 .font(.caption).foregroundStyle(.secondary)

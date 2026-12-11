@@ -10,15 +10,16 @@ enum InspectorSection: String, CaseIterable, Identifiable {
 
 struct InspectorTabBar: View {
     @Binding var selection: InspectorSection
+    var showsLayout = true
 
     var body: some View {
         HStack(spacing: 4) {
-            ForEach(InspectorSection.allCases) { section in
+            ForEach(InspectorSection.allCases.filter { showsLayout || $0 != .layout }) { section in
                 Button { selection = section } label: {
                     Label(L(section.label), systemImage: section.symbol)
                         .font(.system(size: 12, weight: selection == section ? .semibold : .medium))
                         .frame(maxWidth: .infinity).padding(.vertical, 8)
-                        .foregroundStyle(selection == section ? Theme.accentColor : .secondary)
+                        .foregroundStyle(selection == section ? Theme.accentColor : Theme.secondaryText)
                         .background(selection == section ? Theme.inspectorSelection : .clear, in: RoundedRectangle(cornerRadius: 7))
                 }
                 .buttonStyle(.plain)
@@ -55,7 +56,7 @@ struct EffectCardGrid: View {
                         Image(systemName: choice.symbol)
                             .font(.system(size: 18, weight: .regular))
                             .frame(height: 20)
-                        Text(L(choice.label)).font(.system(size: 10, weight: .medium))
+                        Text(L(choice.label)).font(.system(size: 11, weight: .medium))
                             .lineLimit(2).multilineTextAlignment(.center)
                     }
                     .foregroundStyle(selected ? Theme.accentColor : Color.primary.opacity(0.82))

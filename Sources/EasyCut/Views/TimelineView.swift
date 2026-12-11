@@ -61,6 +61,7 @@ final class TimelineNSView: NSView {
     private var mouseDownPoint: NSPoint = .zero
     private var dropIndicator: (track: Int, time: Double)?
     private var lastPlayheadX: CGFloat = -1
+    private var symbols: [String: NSImage] = [:]
 
     init(store: EditorStore) {
         self.store = store
@@ -86,6 +87,13 @@ final class TimelineNSView: NSView {
         store.$zoom
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in DispatchQueue.main.async { self?.zoomChanged() } }
+            .store(in: &bag)
+        store.$project.dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.window?.invalidateCursorRects(for: self)
+            }
             .store(in: &bag)
         store.$trackHeight
             .receive(on: RunLoop.main)
@@ -137,16 +145,18 @@ final class TimelineNSView: NSView {
 
     @objc func scrolled() {
         needsDisplay = true
+        window?.invalidateCursorRects(for: self)
     }
 
     private func zoomChanged() {
         guard let clip = enclosingScrollView?.contentView else { return }
-        // 재생헤드를 화면의 같은 위치에 유지하며 확대/축소
+        // 전체 길이가 들어오면 재생헤드가 후반부에 있어도 0초부터 보여 준다.
         let px = x(store.time)
         refreshSize()
-        let target = max(0, px - clip.bounds.width * 0.4)
+        let target = x(project.duration) <= clip.bounds.width ? 0 : max(0, px - clip.bounds.width * 0.4)
         clip.scroll(to: NSPoint(x: min(target, max(0, frame.width - clip.bounds.width)), y: clip.bounds.origin.y))
         enclosingScrollView?.reflectScrolledClipView(clip)
+        window?.invalidateCursorRects(for: self)
         needsDisplay = true
     }
 
@@ -162,6 +172,7 @@ final class TimelineNSView: NSView {
         if store.player.isPlaying && store.followPlayhead, drag == nil, let clip = enclosingScrollView?.contentView {
             let b = clip.bounds
             if px > b.maxX - 40 || px < b.minX + headerW {
+                if b.minX == 0, x(project.duration) <= b.width { return }
                 refreshSize()
                 clip.scroll(to: NSPoint(x: max(0, px - headerW - 40), y: b.origin.y))
                 enclosingScrollView?.reflectScrolledClipView(clip)
@@ -193,13 +204,15 @@ final class TimelineNSView: NSView {
         let capRow = NSRect(x: vis.minX, y: rulerH, width: vis.width, height: captionH)
         Theme.captionRow.setFill()
         capRow.fill()
-
-        // 구간(In/Out)
-        if let a = store.markIn ?? store.markRange?.lowerBound {
-            let b = store.markOut ?? a
-            let r = NSRect(x: x(min(a, b)), y: vis.minY, width: max(2, abs(x(b) - x(a))), height: vis.height)
-            Theme.markRange.setFill()
-            r.fill()
+        let step = rulerStep
+        let bottom = min(vis.maxY, rowY(track: 0) + trackH)
+        if bottom > dirtyRect.minY {
+            // 빈 트랙에서도 영상·자막의 시작 지점을 같은 눈금에 맞출 수 있게 한다.
+            Theme.rulerTick.withAlphaComponent(0.18).setFill()
+            for index in tickIndices(in: vis, step: step) {
+                let px = x(Double(index) * step).rounded()
+                NSRect(x: px, y: rulerH, width: 1, height: bottom - rulerH).fill()
+            }
         }
 
         drawCaptions(p, dirtyRect)
@@ -225,6 +238,8 @@ final class TimelineNSView: NSView {
         }
 
         if let d = dropIndicator {
+            Theme.accent.withAlphaComponent(0.13).setFill()
+            NSRect(x: vis.minX, y: rowY(track: d.track), width: vis.width, height: trackH - 1).fill()
             Theme.accent.setFill()
             NSRect(x: x(d.time) - 1, y: rowY(track: d.track), width: 3, height: trackH).fill()
         }
@@ -234,7 +249,8 @@ final class TimelineNSView: NSView {
             Theme.accent.setStroke(); NSBezierPath(rect: r).stroke()
         }
 
-        drawRuler(vis)
+        drawRuler(vis, step: step)
+        drawMarks(vis)
         drawHeaders(p, vis)
         drawPlayhead(vis)
     }
@@ -252,27 +268,51 @@ final class TimelineNSView: NSView {
         return (t, 0)
     }
 
-    private func drawRuler(_ vis: NSRect) {
+    private var rulerStep: Double {
+        let steps: [Double] = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600]
+        return steps.first { CGFloat($0) * zoom >= 80 } ?? 3600
+    }
+
+    // 소수 간격을 반복해서 더하면 4초가 3.999…가 되어 0:03으로 표시될 수 있다.
+    private func tickIndices(in vis: NSRect, step: Double) -> ClosedRange<Int> {
+        let first = Int((t(vis.minX + headerW) / step).rounded(.down))
+        let last = Int((t(vis.maxX) / step).rounded(.up))
+        return first...max(first, last)
+    }
+
+    private func drawRuler(_ vis: NSRect, step: Double) {
         let r = NSRect(x: vis.minX, y: vis.minY, width: vis.width, height: rulerH)
         Theme.ruler.setFill()
         r.fill()
-        // 눈금 간격: 라벨이 최소 70px 떨어지도록
-        let steps: [Double] = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600]
-        let major = steps.first { CGFloat($0) * zoom >= 80 } ?? 3600
-        let minor = major / 5
-        let t0 = t(vis.minX + headerW), t1 = t(vis.maxX)
-        var tt = (t0 / minor).rounded(.down) * minor
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), .foregroundColor: Theme.rulerText]
-        while tt <= t1 + minor {
-            let px = x(tt)
-            let isMajor = abs((tt / major).rounded() - tt / major) < 0.001
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium), .foregroundColor: Theme.rulerText]
+        let minorColor = Theme.rulerTick.withAlphaComponent(0.7)
+        for index in tickIndices(in: vis, step: step) {
+            let time = Double(index) * step
+            let px = x(time).rounded()
             Theme.rulerTick.setFill()
-            NSRect(x: px, y: vis.minY + (isMajor ? 12 : 19), width: 1, height: isMajor ? 14 : 7).fill()
-            if isMajor {
-                let label = major < 1 ? String(format: "%.1f", tt) : TimeFormat.short(tt)
-                (label as NSString).draw(at: NSPoint(x: px + 3, y: vis.minY + 1), withAttributes: attrs)
+            NSRect(x: px, y: r.maxY - 10, width: 1, height: 10).fill()
+            minorColor.setFill()
+            for offset in 1...4 {
+                let minorX = x(time + Double(offset) * step / 5).rounded()
+                NSRect(x: minorX, y: r.maxY - 5, width: 1, height: 5).fill()
             }
-            tt += minor
+            let label = TimeFormat.short(time) + (step < 1 ? ".\(Int((time * 10).rounded()) % 10)" : "")
+            (label as NSString).draw(at: NSPoint(x: px + 5, y: r.minY + 2), withAttributes: attrs)
+        }
+    }
+
+    // 구간은 클립과 썸네일 위에도 보이게 한다. 끝점만 먼저 찍은 경우도 표시한다.
+    private func drawMarks(_ vis: NSRect) {
+        if let range = store.markRange {
+            let start = x(range.lowerBound), width = CGFloat(range.upperBound - range.lowerBound) * zoom
+            Theme.markRange.setFill()
+            NSRect(x: start, y: vis.minY, width: width, height: vis.height).fill()
+            Theme.accent.setFill()
+            NSRect(x: start, y: vis.minY, width: width, height: 2).fill()
+        }
+        Theme.accent.setFill()
+        for time in [store.markIn, store.markOut].compactMap({ $0 }) {
+            NSRect(x: x(time).rounded() - 1, y: vis.minY, width: 2, height: vis.height).fill()
         }
     }
 
@@ -283,31 +323,62 @@ final class TimelineNSView: NSView {
         Theme.gridLine.setFill()
         NSRect(x: vis.minX + headerW - 1, y: vis.minY, width: 1, height: vis.height).fill()
 
-        let title: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: NSColor.labelColor]
-        let dim: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]
-        (L("자막") as NSString).draw(at: NSPoint(x: vis.minX + 10, y: rulerH + 8), withAttributes: title)
-        let capToggle = store.project.showCaptions ? "표시" : "숨김"
-        (L(capToggle) as NSString).draw(at: NSPoint(x: vis.minX + headerW - 38, y: rulerH + 8), withAttributes: dim)
+        func drawRow(_ y: CGFloat, height: CGFloat, selected: Bool) {
+            if selected {
+                Theme.accent.withAlphaComponent(0.14).setFill()
+                NSRect(x: vis.minX, y: y, width: headerW - 1, height: height).fill()
+                Theme.accent.setFill()
+                NSRect(x: vis.minX, y: y, width: 3, height: height).fill()
+            }
+            Theme.gridLine.setFill()
+            NSRect(x: vis.minX, y: y + height - 1, width: headerW, height: 1).fill()
+        }
+
+        let title: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: compactHeader ? 11 : 12, weight: .semibold),
+            .foregroundColor: NSColor.white.withAlphaComponent(0.9)
+        ]
+        drawRow(rulerH, height: captionH, selected: store.selectedCaption != nil)
+        (L("자막") as NSString).draw(at: NSPoint(x: vis.minX + 10, y: rulerH + 7), withAttributes: title)
+        let capToggle = L(p.showCaptions ? "표시" : "숨김") as NSString
+        let state: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .medium),
+                                                    .foregroundColor: p.showCaptions ? Theme.rulerText : Theme.playhead]
+        capToggle.draw(at: NSPoint(x: bg.maxX - capToggle.size(withAttributes: state).width - 10, y: rulerH + 8), withAttributes: state)
 
         for (ti, tr) in p.tracks.enumerated() {
             let y = rowY(track: ti)
-            (L(tr.name) as NSString).draw(at: NSPoint(x: vis.minX + 10, y: compactHeader ? y + (trackH - 14) / 2 : y + 8), withAttributes: title)
+            guard y < vis.maxY, y + trackH > vis.minY + rulerH else { continue }
+            let selected = dropIndicator?.track == ti || (!store.selection.isEmpty && tr.clips.contains { store.selection.contains($0.id) })
+            drawRow(y, height: trackH, selected: selected)
+            let titleRect = NSRect(x: vis.minX + 10, y: compactHeader ? y + (trackH - 14) / 2 : y + 7,
+                                   width: compactHeader ? 40 : headerW - 20, height: 17)
+            (L(tr.name) as NSString).draw(with: titleRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: title)
             let m = iconOrigin(track: ti, mute: true), h = iconOrigin(track: ti, mute: false)
-            drawIcon(tr.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", at: NSPoint(x: vis.minX + m.x, y: m.y), on: !tr.muted)
-            drawIcon(tr.hidden ? "eye.slash.fill" : "eye.fill", at: NSPoint(x: vis.minX + h.x, y: h.y), on: !tr.hidden)
+            drawSymbol(tr.muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                       in: NSRect(x: vis.minX + m.x, y: m.y + 1, width: 17, height: 14), off: tr.muted)
+            drawSymbol(tr.hidden ? "eye.slash.fill" : "eye.fill",
+                       in: NSRect(x: vis.minX + h.x, y: h.y + 1, width: 17, height: 14), off: tr.hidden)
         }
         // 눈금자 왼쪽 모서리
         Theme.ruler.setFill()
         NSRect(x: vis.minX, y: vis.minY, width: headerW, height: rulerH).fill()
-        let tc: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold), .foregroundColor: Theme.playhead]
-        (TimeFormat.clock(store.time) as NSString).draw(at: NSPoint(x: vis.minX + 8, y: vis.minY + 5), withAttributes: tc)
+        let tc: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold), .foregroundColor: Theme.playhead]
+        (TimeFormat.clock(store.time) as NSString).draw(at: NSPoint(x: vis.minX + 10, y: vis.minY + 5), withAttributes: tc)
     }
 
-    private func drawIcon(_ name: String, at pt: NSPoint, on: Bool) {
-        guard let img = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 12, weight: .regular)) else { return }
-        let tinted = img.tinted(on ? NSColor.labelColor : NSColor.systemRed)
-        tinted.draw(in: NSRect(x: pt.x, y: pt.y, width: 18, height: 16))
+    // 재생 중 반복되는 작은 기호는 한 번만 색칠하고 원래 종횡비를 유지한다.
+    private func drawSymbol(_ name: String, in rect: NSRect, off: Bool = false) {
+        let key = off ? name + "-off" : name
+        if symbols[key] == nil {
+            symbols[key] = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))?
+                .tinted(off ? Theme.playhead : NSColor.white)
+        }
+        guard let image = symbols[key], image.size.width > 0, image.size.height > 0 else { return }
+        let scale = min(rect.width / image.size.width, rect.height / image.size.height)
+        let w = image.size.width * scale, h = image.size.height * scale
+        let target = NSRect(x: rect.midX - w / 2, y: rect.midY - h / 2, width: w, height: h)
+        image.draw(in: target, from: .zero, operation: .sourceOver, fraction: off ? 1 : 0.82, respectFlipped: true, hints: nil)
     }
 
     private func headerIconHit(_ pt: NSPoint) -> (track: Int, mute: Bool)? {
@@ -322,6 +393,7 @@ final class TimelineNSView: NSView {
 
     private func drawPlayhead(_ vis: NSRect) {
         let px = x(store.time)
+        guard px >= vis.minX + headerW, px <= vis.maxX else { return }
         Theme.playhead.setFill()
         NSRect(x: px - 0.5, y: vis.minY, width: 2, height: vis.height).fill()
         let tri = NSBezierPath()
@@ -360,14 +432,17 @@ final class TimelineNSView: NSView {
         }
     }
 
+    private static let titleHeight: CGFloat = 18
+
     /// 제목 띠를 제외한 공간을 사용하며 영상의 파형도 트랙 높이에 따라 커진다.
     static func waveformHeight(clipHeight: CGFloat, audioOnly: Bool) -> CGFloat {
-        let available = max(1, clipHeight - 20)
+        let available = max(1, clipHeight - titleHeight - 2)
         return audioOnly ? available : min(available, max(28, available * 0.85))
     }
 
     private func drawClips(_ p: Project, _ dirty: NSRect, _ ctx: CGContext) {
-        let nameAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.white]
+        let nameAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11.5, weight: .semibold), .foregroundColor: NSColor.white]
+        let leftEdge = visibleRect.minX + headerW
         for (ti0, tr) in p.tracks.enumerated() {
             for c0 in tr.clips {
                 let (c, ti) = displayed(c0, track: ti0)
@@ -388,8 +463,8 @@ final class TimelineNSView: NSView {
 
                 // 썸네일
                 if let asset, kind == .video || kind == .image {
-                    let thumbW = (r.height - 16) * 16 / 9
-                    let thumbRect = NSRect(x: r.minX, y: r.minY + 16, width: r.width, height: r.height - 16)
+                    let thumbRect = NSRect(x: r.minX, y: r.minY + Self.titleHeight, width: r.width, height: r.height - Self.titleHeight)
+                    let thumbW = thumbRect.height * 16 / 9
                     if thumbW > 4 {
                         var sx = max(r.minX, floor((visibleX.minX - r.minX) / thumbW) * thumbW + r.minX)
                         while sx < min(r.maxX, visibleX.maxX) {
@@ -400,7 +475,7 @@ final class TimelineNSView: NSView {
                                 ctx.saveGState()
                                 ctx.translateBy(x: sx, y: thumbRect.maxY)
                                 ctx.scaleBy(x: 1, y: -1)
-                                ctx.setAlpha(0.85)
+                                ctx.setAlpha(tr.hidden ? 0.28 : 0.85)
                                 ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
                                 ctx.restoreGState()
                             }
@@ -412,13 +487,13 @@ final class TimelineNSView: NSView {
                 if let asset, kind == .audio || kind == .video, let wave = store.media.waveforms[asset.id], !wave.isEmpty {
                     let h = Self.waveformHeight(clipHeight: r.height, audioOnly: kind == .audio)
                     let baseY = r.maxY - 2
-                    let mid = kind == .audio ? r.minY + 16 + h / 2 : baseY - h / 2
-                    (kind == .audio ? NSColor.white.withAlphaComponent(0.75) : NSColor(calibratedRed: 0.6, green: 1, blue: 0.7, alpha: 0.85)).setFill()
+                    let mid = baseY - h / 2
                     if kind == .video {
-                        NSColor.black.withAlphaComponent(0.35).setFill()
+                        Theme.ruler.withAlphaComponent(0.5).setFill()
                         NSRect(x: r.minX, y: baseY - h, width: r.width, height: h).fill()
-                        NSColor(calibratedRed: 0.55, green: 0.95, blue: 0.65, alpha: 0.9).setFill()
                     }
+                    let waveColor = kind == .audio ? NSColor.white : Theme.c(143, 245, 218)
+                    waveColor.withAlphaComponent(tr.muted ? 0.4 : 0.86).setFill()
                     var px = max(r.minX, visibleX.minX)
                     let end = min(r.maxX, visibleX.maxX)
                     let volScale = CGFloat(min(1.5, c.volume))
@@ -427,8 +502,8 @@ final class TimelineNSView: NSView {
                         let i0 = max(0, Int(s0 * MediaCache.waveRate)), i1 = min(wave.count, max(i0 + 1, Int(s1 * MediaCache.waveRate)))
                         var peak: Float = 0
                         if i0 < wave.count { for i in i0..<i1 { peak = max(peak, wave[i]) } }
-                        let ph = max(1, CGFloat(peak) * h * volScale * (tr.muted ? 0.3 : 1))
-                        NSRect(x: px, y: min(max(mid - ph / 2, r.minY), r.maxY - ph), width: 1.5, height: min(ph, h)).fill()
+                        let ph = min(h, max(1, CGFloat(peak) * h * volScale * (tr.muted ? 0.3 : 1)))
+                        NSRect(x: px, y: mid - ph / 2, width: 1.5, height: ph).fill()
                         px += 2
                     }
                 }
@@ -441,32 +516,35 @@ final class TimelineNSView: NSView {
                     let fx = entrance ? r.minX : r.maxX - width
                     NSRect(x: fx, y: r.maxY - 8, width: width, height: 5).fill()
                 }
-                // 제목 띠
-                NSColor.black.withAlphaComponent(0.28).setFill()
-                NSRect(x: r.minX, y: r.minY, width: r.width, height: 16).fill()
-                var label = c.kind == .text ? "T  \(c.text)" : (asset?.name ?? L("(없음)"))
-                if abs(c.speed - 1) > 0.001 { label = "⏩\(Self.speedLabel(c.speed))  " + label }
-                if asset?.words != nil { label = "💬 " + label }
-                if c.groupID != nil { label = "🔗 " + label }
-                if c.kind == .text, (c.textStyle.animation ?? TextAnimation.none) != .none { label = "✦ " + label }
-                let labelX = max(r.minX + 5, min(visibleRect.minX + headerW + 5, r.maxX - 60))
-                (label as NSString).draw(with: NSRect(x: labelX, y: r.minY + 1, width: max(0, r.maxX - labelX - 4), height: 14),
-                                         options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: nameAttrs)
+                // 가로로 스크롤해도 이름이 고정 헤더에 가리지 않도록 보이는 시작점에 맞춘다.
+                Theme.ruler.withAlphaComponent(0.32).setFill()
+                NSRect(x: r.minX, y: r.minY, width: r.width, height: Self.titleHeight).fill()
+                var labelX = max(r.minX, leftEdge) + 7
+                if r.maxX - labelX > 14 {
+                    var icons: [String] = []
+                    if c.groupID != nil { icons.append("link") }
+                    if asset?.words != nil { icons.append("text.bubble.fill") }
+                    if c.kind == .text {
+                        icons.append((c.textStyle.animation ?? TextAnimation.none) == .none ? "textformat" : "sparkles")
+                    } else if icons.isEmpty, let kind {
+                        switch kind {
+                        case .video: icons.append("film")
+                        case .audio: icons.append("waveform")
+                        case .image: icons.append("photo")
+                        }
+                    }
+                    for icon in icons where r.maxX - labelX >= 48 {
+                        drawSymbol(icon, in: NSRect(x: labelX, y: r.minY + 4, width: 13, height: 11))
+                        labelX += 17
+                    }
+                    var label = c.kind == .text ? c.text.replacingOccurrences(of: "\n", with: " ") : (asset?.name ?? L("(없음)"))
+                    if abs(c.speed - 1) > 0.001 { label = Self.speedLabel(c.speed) + "  " + label }
+                    let title = NSRect(x: labelX, y: r.minY + 2, width: r.maxX - labelX - 5, height: Self.titleHeight - 2)
+                    (label as NSString).draw(with: title, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: nameAttrs)
+                }
                 ctx.restoreGState()
 
-                // 선택 테두리 / 트림 손잡이
-                if store.selection.contains(c.id) {
-                    NSColor.white.setStroke()
-                    let sp = NSBezierPath(roundedRect: r.insetBy(dx: 1, dy: 1), xRadius: 5, yRadius: 5)
-                    sp.lineWidth = 2
-                    sp.stroke()
-                    Theme.handle.setFill()
-                    NSBezierPath(roundedRect: NSRect(x: r.minX, y: r.minY + 12, width: 5, height: r.height - 24), xRadius: 2, yRadius: 2).fill()
-                    NSBezierPath(roundedRect: NSRect(x: r.maxX - 5, y: r.minY + 12, width: 5, height: r.height - 24), xRadius: 2, yRadius: 2).fill()
-                } else {
-                    NSColor.black.withAlphaComponent(0.4).setStroke()
-                    NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5).stroke()
-                }
+                drawOutline(r, selected: store.selection.contains(c.id), canTrim: c.groupID == nil)
                 // 그룹: 아래쪽 청록 띠
                 if c.groupID != nil {
                     NSColor.systemTeal.setFill()
@@ -494,8 +572,25 @@ final class TimelineNSView: NSView {
         return n
     }
 
+    // 선택 테두리는 자막과 클립에 공통 적용하고 실제로 트림 가능한 곳만 손잡이를 그린다.
+    private func drawOutline(_ r: NSRect, selected: Bool, canTrim: Bool) {
+        let weight: CGFloat = selected ? min(2, r.width / 2) : 1
+        let outline = NSBezierPath(roundedRect: r.insetBy(dx: weight / 2, dy: weight / 2), xRadius: 4, yRadius: 4)
+        (selected ? Theme.handle : Theme.gridLine.withAlphaComponent(0.8)).setStroke()
+        outline.lineWidth = weight
+        outline.stroke()
+        guard selected, canTrim, r.width >= 20 else { return }
+        let height = min(24, r.height * 0.45)
+        Theme.handle.setFill()
+        for x in [r.minX, r.maxX - 5] {
+            NSBezierPath(roundedRect: NSRect(x: x, y: r.midY - height / 2, width: 5, height: height),
+                         xRadius: 2, yRadius: 2).fill()
+        }
+    }
+
     private func drawCaptions(_ p: Project, _ dirty: NSRect) {
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.white]
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: NSColor.white]
+        let leftEdge = visibleRect.minX + headerW
         for c0 in p.captions {
             let c = displayedCaption(c0)
             let r = NSRect(x: x(c.start), y: rulerH + 4, width: max(2, CGFloat(c.end - c.start) * zoom), height: captionH - 8)
@@ -503,13 +598,14 @@ final class TimelineNSView: NSView {
             let sel = store.selectedCaption == c.id
             (sel ? Theme.captionClipSel : Theme.captionClip).setFill()
             NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4).fill()
-            if r.width > 14 {
-                (c.text as NSString).draw(with: r.insetBy(dx: 4, dy: 3), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attrs)
+            let inset: CGFloat = sel ? 7 : 5
+            let start = max(r.minX, leftEdge) + inset
+            if r.maxX - start > inset + 8 {
+                let text = c.text.replacingOccurrences(of: "\n", with: " ")
+                let title = NSRect(x: start, y: r.minY + 3, width: r.maxX - start - inset, height: r.height - 6)
+                (text as NSString).draw(with: title, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attrs)
             }
-            if sel {
-                NSColor.white.setStroke()
-                NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4).stroke()
-            }
+            drawOutline(r, selected: sel, canTrim: true)
         }
     }
 
@@ -542,17 +638,33 @@ final class TimelineNSView: NSView {
         return nil
     }
 
+    // 스크롤할 때 고정 헤더와 눈금자 뒤에 가려진 항목은 조작할 수 없다.
+    private var visibleEditingRect: NSRect {
+        let vis = visibleRect
+        return NSRect(x: vis.minX + headerW, y: vis.minY + rulerH,
+                      width: max(0, vis.width - headerW), height: max(0, vis.height - rulerH))
+    }
+
     override func resetCursorRects() {
         super.resetCursorRects()
-        let vis = visibleRect
+        let area = visibleEditingRect
+        func addEdges(_ start: Double, _ end: Double, y: CGFloat, height: CGFloat) {
+            let x0 = x(start), x1 = x(end)
+            guard x1 > area.minX, x0 < area.maxX, x1 > x0 else { return }
+            let z = min(edgeW, (x1 - x0) / 3)
+            for left in [x0, x1 - z] {
+                let edge = NSRect(x: left, y: y, width: z, height: height).intersection(area)
+                if !edge.isEmpty { addCursorRect(edge, cursor: .resizeLeftRight) }
+            }
+        }
+        if area.minY < rulerH + captionH {
+            for c in project.captions { addEdges(c.start, c.end, y: rulerH + 4, height: captionH - 8) }
+        }
         for (ti, tr) in project.tracks.enumerated() {
             let y = rowY(track: ti)
-            for c in tr.clips {
-                let x0 = x(c.start), x1 = x(c.end)
-                guard x1 > vis.minX + headerW, x0 < vis.maxX else { continue }
-                let z = min(edgeW, (x1 - x0) / 3)
-                addCursorRect(NSRect(x: x0, y: y + 3, width: z, height: trackH - 6), cursor: .resizeLeftRight)
-                addCursorRect(NSRect(x: x1 - z, y: y + 3, width: z, height: trackH - 6), cursor: .resizeLeftRight)
+            guard y < area.maxY, y + trackH > area.minY else { continue }
+            for c in tr.clips where c.groupID == nil {
+                addEdges(c.start, c.end, y: y + 3, height: trackH - 6)
             }
         }
     }
@@ -587,8 +699,7 @@ final class TimelineNSView: NSView {
         // 자막 행
         if pt.y >= rulerH && pt.y < rulerH + captionH {
             if let (c, edge) = captionHit(pt) {
-                store.selection = []
-                store.selectedCaption = c.id
+                store.selectCaption(c.id)
                 drag = edge == 0 ? .captionMove(id: c.id, dt: 0) : .captionTrim(id: c.id, left: edge < 0, dt: 0)
                 if event.clickCount == 2 { store.leftTab = .captions; store.seek(c.start) }
             } else {
@@ -601,16 +712,19 @@ final class TimelineNSView: NSView {
         // 클립
         if let hit = clipHit(pt) {
             store.selectedCaption = nil
-            if event.modifierFlags.contains(.command) {
-                if store.selection.contains(hit.clip.id) { store.selection.remove(hit.clip.id) } else { store.selection.insert(hit.clip.id) }
-            } else if event.modifierFlags.contains(.shift) {
+            store.selectedBlur = nil
+            let additive = !event.modifierFlags.intersection([.command, .shift]).isEmpty
+            if event.modifierFlags.contains(.command), store.selection.contains(hit.clip.id) {
+                store.selection.subtract(project.groupMembers(of: [hit.clip.id]))
+                return
+            } else if additive {
                 store.selection.insert(hit.clip.id)
             } else if !store.selection.contains(hit.clip.id) {
                 store.selection = [hit.clip.id]
             }
             // 그룹이면 동료 클립도 함께 선택
             store.selection = project.groupMembers(of: store.selection)
-            if hit.edge != 0 && hit.clip.groupID == nil {
+            if !additive && hit.edge != 0 && hit.clip.groupID == nil {
                 store.selection = [hit.clip.id]
                 drag = .trim(id: hit.clip.id, left: hit.edge < 0, dt: 0)
             } else {
@@ -626,6 +740,7 @@ final class TimelineNSView: NSView {
         marqueeBase = additive ? store.selection : []
         if !additive { store.selection = [] }
         store.selectedCaption = nil
+        store.selectedBlur = nil
         store.seek(t(pt.x))
         drag = .marquee(from: pt, to: pt)
     }
@@ -677,8 +792,10 @@ final class TimelineNSView: NSView {
             // 4px 이상 끌어야 구간으로 본다 (그냥 클릭은 재생헤드 이동만)
             guard abs(pt.x - mouseDownPoint.x) > 4 else { return }
             let to = snap(t(max(pt.x, visibleRect.minX + headerW)), excluding: nil)
-            // 구간을 잡으면 클립 선택은 풀어 ⌫가 구간에만 적용되게
-            if !store.selection.isEmpty { store.selection = [] }
+            // 단순 클릭과 달리 범위 드래그는 이전 선택을 해제해 ⌫의 대상을 하나로 한정한다.
+            if !store.selection.isEmpty || store.selectedCaption != nil || store.selectedBlur != nil {
+                store.beginMarking()
+            }
             store.markIn = min(from, to)
             store.markOut = max(from, to)
             store.seek(to)
@@ -764,9 +881,15 @@ final class TimelineNSView: NSView {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let pt = convert(event.locationInWindow, from: nil)
+        guard visibleEditingRect.contains(pt) else { return nil }
         let menu = NSMenu()
         if let hit = clipHit(pt) {
-            if !store.selection.contains(hit.clip.id) { store.selection = [hit.clip.id] }
+            if store.markRange != nil { store.clearMarks() }
+            store.selectedCaption = nil
+            store.selectedBlur = nil
+            if !store.selection.contains(hit.clip.id) {
+                store.selection = project.groupMembers(of: [hit.clip.id])
+            }
             menu.addItem(MenuAction.item("재생헤드에서 분할  (⌘T / S)") { [weak store] in store?.splitAtPlayhead() })
             menu.addItem(MenuAction.item("복제  (⌘D)") { [weak store] in store?.duplicateSelection() })
             menu.addItem(MenuAction.item("복사  (⌘C)") { [weak store] in store?.copySelection() })
@@ -795,7 +918,7 @@ final class TimelineNSView: NSView {
             menu.addItem(MenuAction.item("삭제  (⌫)") { [weak store] in store?.deleteSelection(ripple: false) })
             menu.addItem(MenuAction.item("삭제 후 빈틈 메우기  (⌘⌫)") { [weak store] in store?.deleteSelection(ripple: true) })
         } else if let (c, _) = captionHit(pt) {
-            store.selectedCaption = c.id
+            store.selectCaption(c.id)
             menu.addItem(MenuAction.item("자막 편집") { [weak store] in store?.leftTab = .captions })
             menu.addItem(MenuAction.item("자막과 영상 함께 삭제") { [weak store] in store?.deleteCaptions([c.id], withVideo: true) })
             menu.addItem(MenuAction.item("자막만 삭제 (영상 유지)") { [weak store] in store?.deleteCaptions([c.id], withVideo: false) })

@@ -22,31 +22,32 @@ struct MediaBinPanel: View {
     @ObservedObject var media: MediaCache
     @State private var dropping = false
 
-    let columns = [GridItem(.adaptive(minimum: 130), spacing: 10)]
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 2)
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 9) {
-                HStack {
-                    Text("미디어").font(.system(size: 12, weight: .semibold))
-                    Spacer()
-                    Text("\(store.project.assets.count)개").font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Text("미디어 보관함").font(.system(size: 13, weight: .semibold))
+                if !store.project.assets.isEmpty {
+                    Text(verbatim: "\(store.project.assets.count)").font(.system(size: 11).monospacedDigit())
+                        .padding(.horizontal, 6).frame(height: 18)
+                        .background(Theme.surface, in: Capsule())
                 }
-                Button { store.importPanel() } label: {
-                    Label("파일 가져오기", systemImage: "plus").frame(maxWidth: .infinity)
+                Spacer(minLength: 0)
+                if !store.project.assets.isEmpty {
+                    Button { store.showLinkSheet = true } label: {
+                        Image(systemName: "link").frame(width: 26, height: 26).contentShape(Rectangle())
+                    }
+                    .help("유튜브 등 영상 링크로 가져오기 (⇧⌘I)").accessibilityLabel("링크로 가져오기")
+                    Button { store.importPanel() } label: {
+                        Image(systemName: "plus").font(.system(size: 13, weight: .semibold))
+                            .frame(width: 26, height: 26)
+                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 6))
+                    }
+                    .help("영상·오디오·사진 가져오기 (⌘I)").accessibilityLabel("파일 가져오기")
                 }
-                .buttonStyle(.borderedProminent).controlSize(.regular)
-                .help("영상·오디오·사진 가져오기 (⌘I)")
-                HStack {
-                    Button { store.showLinkSheet = true } label: { Label("링크로 가져오기", systemImage: "link") }
-                        .help("유튜브 등 영상 링크로 가져오기 (⇧⌘I)")
-                    Spacer(minLength: 5)
-                    Button { store.recording.open() } label: { Label("녹화", systemImage: "record.circle") }
-                        .help("화면·얼굴 녹화 (⌥⌘R)")
-                }
-                .font(.caption).buttonStyle(.borderless).controlSize(.small)
             }
-            .padding(12)
+            .buttonStyle(.plain).padding(.horizontal, 13).frame(height: 50)
             ForEach(store.converting.keys.sorted(), id: \.self) { name in
                 if let job = store.converting[name] {
                     VStack(alignment: .leading, spacing: 3) {
@@ -57,35 +58,59 @@ struct MediaBinPanel: View {
                     .padding(.horizontal, 10).padding(.bottom, 8)
                 }
             }
-            Divider()
-            ScrollView {
-                if store.project.assets.isEmpty {
-                    VStack(spacing: 8) {
-                        Image(systemName: "tray.and.arrow.down").font(.system(size: 34)).foregroundStyle(.secondary)
-                        Text("파일을 여기로 끌어다 놓으세요").font(.headline)
-                        Text("MP4 · MOV · M4V · MKV · WEBM · AVI\nMP3 · WAV · M4A · AAC · PNG · JPG · HEIC · GIF")
-                            .font(.caption).multilineTextAlignment(.center).foregroundStyle(.secondary)
+            if store.project.assets.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        sourceButton("파일 가져오기", icon: "folder", shortcut: "⌘I") { store.importPanel() }
+                        sourceButton("링크로 가져오기", icon: "link", shortcut: "⇧⌘I") { store.showLinkSheet = true }
+                        sourceButton("화면·얼굴 녹화", icon: "record.circle", shortcut: "⌥⌘R") { store.recording.open() }
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 60)
-                } else {
-                    LazyVGrid(columns: columns, spacing: 12) {
+                    .padding(5)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
+                    .padding(.horizontal, 12)
+                    Text("가져온 파일은 여기에 모입니다. 타임라인이 비어 있으면 파일이 자동으로 추가됩니다.")
+                        .font(.callout).lineSpacing(3).foregroundStyle(Theme.secondaryText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16).padding(.top, 10)
+                }
+                .frame(maxHeight: .infinity)
+                DisclosureGroup("지원하는 파일 형식") {
+                    Text(verbatim: "MP4 · MOV · M4V · MKV · WEBM · AVI\nMP3 · WAV · M4A · AAC\nPNG · JPG · HEIC · GIF")
+                        .lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .font(.caption).foregroundStyle(Theme.secondaryText).padding(12)
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
                         ForEach(store.project.assets) { a in
                             AssetTile(store: store, media: media, asset: a)
                         }
-                    }
-                    .padding(10)
+                    }.padding(.horizontal, 12).padding(.vertical, 4)
                 }
+                Divider()
+                Text("타일을 타임라인으로 끌어다 놓거나 더블클릭하세요")
+                    .font(.caption).foregroundStyle(Theme.secondaryText).multilineTextAlignment(.center).padding(10)
             }
-            .background(dropping ? Theme.accentColor.opacity(0.12) : .clear)
-            .onDrop(of: [.fileURL], isTargeted: $dropping) { providers in
-                loadURLs(providers) { store.importFiles($0) }
-                return true
-            }
-            Divider()
-            Text("타일을 타임라인으로 끌어다 놓거나 더블클릭하세요")
-                .font(.caption2).foregroundStyle(.secondary).padding(6)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(dropping ? Theme.inspectorSelection : .clear)
+        .contentShape(Rectangle())
+        .onDrop(of: [.fileURL], isTargeted: $dropping) { providers in
+            loadURLs(providers) { store.importFiles($0) }
+            return true
+        }
+    }
+
+    private func sourceButton(_ title: String, icon: String, shortcut: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: icon).frame(width: 18).foregroundStyle(Theme.accentColor)
+                Text(L(title)).font(.system(size: 12, weight: .medium))
+                Spacer(minLength: 0)
+                Text(shortcut).font(.caption).foregroundStyle(Theme.secondaryText)
+            }
+            .padding(.horizontal, 7).frame(minHeight: 34).contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 }
 
@@ -99,32 +124,36 @@ struct AssetTile: View {
     }
 
     var body: some View {
+        let missing = asset.isMissing
         VStack(alignment: .leading, spacing: 4) {
             ZStack(alignment: .bottomTrailing) {
-                RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.5))
-                if let cg = media.thumbnail(asset.id) {
-                    Image(decorative: cg, scale: 1).resizable().aspectRatio(contentMode: .fill)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
-                } else {
-                    Image(systemName: icon).font(.system(size: 26)).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Rectangle().fill(Theme.inspectorInset)
+                    .overlay {
+                        if let cg = media.thumbnail(asset.id) {
+                            Image(decorative: cg, scale: 1).resizable().scaledToFill()
+                        } else {
+                            Image(systemName: icon).font(.system(size: 24)).foregroundStyle(Theme.secondaryText)
+                        }
+                    }
+                    .clipped()
+                if asset.kind != .image || asset.words != nil || store.transcribing[asset.id] != nil {
+                    HStack(spacing: 3) {
+                        if asset.words != nil { Image(systemName: "text.bubble.fill").foregroundStyle(.green) }
+                        if store.transcribing[asset.id] != nil { ProgressView().controlSize(.mini) }
+                        if asset.kind != .image { Text(TimeFormat.short(asset.duration)) }
+                    }
+                    .font(.caption2.monospacedDigit())
+                    .padding(.horizontal, 5).padding(.vertical, 2)
+                    .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 4))
+                    .foregroundStyle(.white)
+                    .padding(4)
                 }
-                HStack(spacing: 3) {
-                    if asset.words != nil { Image(systemName: "text.bubble.fill").foregroundStyle(.green) }
-                    if store.transcribing[asset.id] != nil { ProgressView().controlSize(.mini) }
-                    if asset.kind != .image { Text(TimeFormat.short(asset.duration)) }
-                }
-                .font(.caption2.monospacedDigit())
-                .padding(.horizontal, 5).padding(.vertical, 2)
-                .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 4))
-                .foregroundStyle(.white)
-                .padding(4)
-                if asset.isMissing {
+                if missing {
                     Text("파일 없음").font(.caption.bold()).foregroundStyle(.red)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .frame(height: 76)
+            .aspectRatio(16 / 10, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 6))
             HStack(spacing: 4) {
                 Image(systemName: icon).font(.caption2).foregroundStyle(.secondary)
@@ -132,14 +161,32 @@ struct AssetTile: View {
             }
         }
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) { store.addToTimeline(asset.id) }
+        .onTapGesture(count: 2) {
+            if !missing { store.addToTimeline(asset.id) }
+        }
+        .overlay(alignment: .topLeading) {
+            Button { store.addToTimeline(asset.id) } label: {
+                Image(systemName: "plus").font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white).frame(width: 20, height: 20)
+                    .background(.black.opacity(0.72), in: Circle())
+                    .padding(3).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(missing)
+            .opacity(missing ? 0.4 : 1)
+            .accessibilityLabel("타임라인에 추가").accessibilityValue(asset.name)
+            .help(L(missing ? "파일 없음" : "타임라인에 추가"))
+        }
         .onDrag { NSItemProvider(object: asset.id.uuidString as NSString) }
         .onAppear { media.prepare(asset) }
         .contextMenu {
             Button("타임라인에 추가") { store.addToTimeline(asset.id) }
+                .disabled(missing)
             Button("재생헤드 위치에 추가") { store.addToTimeline(asset.id, at: store.time) }
+                .disabled(missing)
             if asset.hasAudio {
                 Button(L(asset.words == nil ? "음성 인식 (STT)" : "음성 다시 인식")) { store.transcribe(asset.id) }
+                    .disabled(missing)
             }
             Divider()
             Button("Finder에서 보기") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: asset.originalPath ?? asset.path)]) }
@@ -151,17 +198,40 @@ struct AssetTile: View {
 
 // MARK: 자막 목록
 
+struct PanelPlaceholder: View {
+    let icon: String
+    let title: String
+    let detail: String
+
+    var body: some View {
+        GeometryReader { size in
+            ScrollView {
+                VStack(spacing: 9) {
+                    Image(systemName: icon).font(.system(size: 27))
+                        .foregroundStyle(Theme.accentColor).accessibilityHidden(true)
+                    Text(L(title)).font(.headline)
+                    Text(L(detail)).font(.callout).lineSpacing(3).foregroundStyle(Theme.secondaryText)
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, minHeight: size.size.height)
+                .multilineTextAlignment(.center)
+            }
+        }
+    }
+}
+
 struct CaptionsPanel: View {
     @ObservedObject var store: EditorStore
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                Button { store.generateCaptions() } label: { Label("대본→자막", systemImage: "wand.and.stars") }
+                Button { store.generateCaptions() } label: { Label("자동 생성", systemImage: "wand.and.stars") }
                     .buttonStyle(.borderedProminent)
+                    .accessibilityLabel("자막 생성")
                     .help("음성 인식 결과로 자막 자동 생성 (⇧⌘C)")
                 Button { store.addCaption() } label: { Image(systemName: "plus") }
-                    .help("재생헤드 위치에 자막 추가")
+                    .help("재생헤드 위치에 자막 추가").accessibilityLabel("자막 추가")
                 Menu {
                     Button("SRT 가져오기…") { store.importSRT() }
                     Button("SRT 내보내기…") { store.exportSRT() }
@@ -170,31 +240,28 @@ struct CaptionsPanel: View {
                 } label: { Image(systemName: "ellipsis.circle") }
                     .menuStyle(.borderlessButton).fixedSize()
                 Spacer()
-                Text("\(store.project.captions.count)개").font(.caption).foregroundStyle(.secondary)
+                Text(verbatim: "\(store.project.captions.count)").font(.caption.monospacedDigit()).foregroundStyle(Theme.secondaryText)
             }
             .padding(10)
-            HStack(spacing: 6) {
-                Toggle(isOn: $store.captionCutsVideo) {
-                    Text("자막을 지우면 영상도 함께 삭제").font(.caption)
-                }
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                Spacer()
+            Toggle(isOn: $store.captionCutsVideo) {
+                Label("자막을 지우면 영상도 함께 삭제", systemImage: "scissors")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(store.captionCutsVideo ? Color.orange : Theme.secondaryText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 10).padding(.bottom, 6)
+            .toggleStyle(.switch).controlSize(.small).tint(.orange)
+            .padding(9)
+            .background(store.captionCutsVideo ? Color.orange.opacity(0.10) : Theme.inspectorCard,
+                        in: RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, 10).padding(.bottom, 10)
             .help("켜면 자막 한 줄을 지울 때 그 말이 나오는 영상 구간도 잘려 나갑니다. 목록에서 줄을 끌어 순서를 바꾸면 영상도 함께 옮겨집니다.")
             Divider()
             if store.project.captions.isEmpty {
-                VStack(spacing: 8) {
-                    Spacer()
-                    Image(systemName: "captions.bubble").font(.system(size: 34)).foregroundStyle(.secondary)
-                    Text("자막이 없습니다").font(.headline)
-                    Text("음성 인식 후 [대본→자막]을 누르거나\n+ 로 직접 추가하세요.").font(.callout).multilineTextAlignment(.center).foregroundStyle(.secondary)
-                    Spacer()
-                }.frame(maxWidth: .infinity)
+                PanelPlaceholder(icon: "captions.bubble", title: "자막이 없습니다",
+                                 detail: "대본으로 자막을 만들거나 + 버튼으로 직접 추가하세요.")
             } else {
                 ScrollViewReader { proxy in
-                    List(selection: Binding(get: { store.selectedCaption }, set: { store.selectedCaption = $0 })) {
+                    List(selection: Binding(get: { store.selectedCaption }, set: { store.selectCaption($0) })) {
                         // 글자를 바꿀 때 List의 데이터 항목 자체는 유지해 native 편집기를 보존한다.
                         ForEach(store.project.captions.map(\.id), id: \.self) { id in
                             CaptionRow(store: store, captionID: id).tag(id).id(id)
@@ -202,7 +269,7 @@ struct CaptionsPanel: View {
                         // 끌어서 순서 바꾸기 → 영상 구간도 함께 이동
                         .onMove { src, dst in store.moveCaptions(from: src, to: dst) }
                     }
-                    .listStyle(.plain)
+                    .listStyle(.plain).scrollContentBackground(.hidden)
                     .onChange(of: store.selectedCaption) { _, id in
                         if let id { withAnimation { proxy.scrollTo(id, anchor: .center) } }
                     }
@@ -221,21 +288,23 @@ struct CaptionRow: View {
     var body: some View {
         if let caption = store.project.captions.first(where: { $0.id == captionID }) {
             HStack(alignment: .top, spacing: 8) {
-                Button { store.seek(caption.start); store.selectedCaption = caption.id } label: {
+                Button { store.seek(caption.start); store.selectCaption(caption.id) } label: {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(TimeFormat.clock(caption.start))
                         Text(TimeFormat.clock(caption.end)).foregroundStyle(.secondary)
                     }
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(.system(size: 11, design: .monospaced))
                 }
                 .buttonStyle(.borderless)
                 CaptionTextEditor(text: store.captionTextBinding(caption.id), label: L("자막"))
                     .frame(height: 54)
+                    .simultaneousGesture(TapGesture().onEnded { store.selectCaption(caption.id) })
                 Button { store.deleteCaptions([caption.id]) } label: {
                     Image(systemName: store.captionCutsVideo ? "scissors.circle.fill" : "xmark.circle.fill")
                         .foregroundStyle(store.captionCutsVideo ? Color.red.opacity(0.8) : .secondary)
                 }
                 .buttonStyle(.borderless)
+                .accessibilityLabel(L(store.captionCutsVideo ? "자막과 그 구간 영상 삭제" : "자막만 삭제"))
                 .help(L(store.captionCutsVideo ? "자막과 그 구간 영상 삭제" : "자막만 삭제"))
             }
             .padding(.vertical, 2)
@@ -379,20 +448,34 @@ struct InspectorPanel: View {
         guard store.selection.isEmpty, let id = store.selectedCaption else { return nil }
         return store.project.captions.first { $0.id == id }
     }
-    private var contextID: String {
-        selectedClip?.id.uuidString ?? selectedCaption?.id.uuidString ?? (store.selection.count > 1 ? "multiple" : "project")
+    private enum Context: Equatable { case project, multiple, text, caption, audio, video, image }
+    private var context: Context {
+        if let clip = selectedClip {
+            if clip.kind == .text { return .text }
+            switch store.project.asset(clip.assetID)?.kind {
+            case .audio: return .audio
+            case .image: return .image
+            default: return .video
+            }
+        }
+        if selectedCaption != nil { return .caption }
+        return store.selection.count > 1 ? .multiple : .project
     }
     private var contextTitle: String {
         if let clip = selectedClip { return clip.kind == .text ? L("텍스트") : (store.project.asset(clip.assetID)?.name ?? L("클립")) }
         if selectedCaption != nil { return L("자막") }
-        return store.selection.count > 1 ? L("여러 클립") : L("프로젝트")
+        return store.selection.count > 1 ? L("여러 클립") : L("프로젝트 설정")
     }
     private var contextSymbol: String {
-        if let clip = selectedClip {
-            if clip.kind == .text { return "textformat" }
-            switch store.project.asset(clip.assetID)?.kind { case .audio: return "waveform"; case .image: return "photo"; default: return "film" }
+        switch context {
+        case .text: "textformat"
+        case .caption: "captions.bubble"
+        case .audio: "waveform"
+        case .image: "photo"
+        case .video: "film"
+        case .multiple: "square.stack"
+        case .project: "slider.horizontal.3"
         }
-        return selectedCaption != nil ? "captions.bubble" : "slider.horizontal.3"
     }
 
     var body: some View {
@@ -400,22 +483,29 @@ struct InspectorPanel: View {
             VStack(alignment: .leading, spacing: 13) {
                 HStack(spacing: 10) {
                     Image(systemName: contextSymbol).font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(.secondary).frame(width: 24)
+                        .foregroundStyle(Theme.accentColor).frame(width: 24)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(contextTitle).font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                         if let clip = selectedClip {
                             Text("시작 \(TimeFormat.clock(clip.start)) · 길이 \(TimeFormat.clock(clip.duration))")
-                                .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
+                                .font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.secondaryText)
                         } else if let caption = selectedCaption {
                             Text("\(TimeFormat.clock(caption.start)) – \(TimeFormat.clock(caption.end))")
-                                .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
-                        } else {
-                            Text("편집 속성").font(.caption2).foregroundStyle(.secondary)
+                                .font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.secondaryText)
+                        } else if context == .multiple {
+                            Text("\(store.selection.count)개").font(.caption).foregroundStyle(Theme.secondaryText)
                         }
                     }
                     Spacer(minLength: 0)
+                    if context == .project && store.project.duration > 0 {
+                        Text(TimeFormat.clock(store.project.duration))
+                            .font(.callout.monospacedDigit()).foregroundStyle(Theme.secondaryText)
+                    }
                 }
-                if selectedClip != nil || selectedCaption != nil { InspectorTabBar(selection: $section) }
+                .frame(minHeight: 33)
+                if selectedClip != nil || selectedCaption != nil {
+                    InspectorTabBar(selection: $section, showsLayout: context != .audio)
+                }
             }
             .padding(14)
             .accessibilityIdentifier("inspector-context-header")
@@ -435,16 +525,17 @@ struct InspectorPanel: View {
                 .padding(14).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .onChange(of: contextID, initial: true) { _, _ in
-            if let clip = selectedClip, clip.kind != .text, store.project.asset(clip.assetID)?.kind != .audio { section = .effects }
-            else { section = .basic }
+        .background(Theme.panelBG)
+        .onChange(of: context, initial: true) { _, kind in
+            // Keep the chosen tab when moving between clips of the same kind.
+            section = kind == .image ? .effects : .basic
         }
     }
 }
 
 struct SectionTitle: View {
     let text: String
-    var body: some View { Text(L(text)).font(.caption.weight(.bold)).foregroundStyle(.secondary).textCase(.uppercase) }
+    var body: some View { Text(L(text)).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.secondaryText) }
 }
 
 struct ValueSlider: View {
@@ -809,7 +900,7 @@ struct CaptionInspector: View {
             switch section {
             case .basic:
                 SectionTitle(text: "내용")
-                CaptionTextEditor(text: store.captionTextBinding(caption.id))
+                CaptionTextEditor(text: store.captionTextBinding(caption.id), label: L("자막"))
                     .frame(height: 76).padding(4)
                     .background(Theme.inspectorInset, in: RoundedRectangle(cornerRadius: 8))
                     .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.inspectorBorder, lineWidth: 0.7) }
@@ -843,61 +934,123 @@ struct CanvasPreset: Identifiable, Hashable {
     let id: String
     let w: Double
     let h: Double
+    let ratio: String
     static let all: [CanvasPreset] = [
-        .init(id: "1920×1080 (가로 FHD)", w: 1920, h: 1080),
-        .init(id: "3840×2160 (가로 4K)", w: 3840, h: 2160),
-        .init(id: "1280×720 (가로 HD)", w: 1280, h: 720),
-        .init(id: "1080×1920 (세로 쇼츠/릴스)", w: 1080, h: 1920),
-        .init(id: "1080×1080 (정사각형)", w: 1080, h: 1080),
-        .init(id: "1080×1350 (4:5 피드)", w: 1080, h: 1350),
+        .init(id: "1920×1080 (가로 FHD)", w: 1920, h: 1080, ratio: "16:9"),
+        .init(id: "3840×2160 (가로 4K)", w: 3840, h: 2160, ratio: "16:9"),
+        .init(id: "1280×720 (가로 HD)", w: 1280, h: 720, ratio: "16:9"),
+        .init(id: "1080×1920 (세로 쇼츠/릴스)", w: 1080, h: 1920, ratio: "9:16"),
+        .init(id: "1080×1080 (정사각형)", w: 1080, h: 1080, ratio: "1:1"),
+        .init(id: "1080×1350 (4:5 피드)", w: 1080, h: 1350, ratio: "4:5"),
     ]
 }
 
 struct ProjectInspector: View {
     @ObservedObject var store: EditorStore
 
+    private static let formats = CanvasPreset.all.reduce(into: [CanvasPreset]()) { result, preset in
+        if !result.contains(where: { $0.ratio == preset.ratio }) { result.append(preset) }
+    }
+
+    private func apply(_ preset: CanvasPreset) {
+        store.updateProject(key: "canvas") {
+            $0.canvasWidth = preset.w
+            $0.canvasHeight = preset.h
+        }
+    }
+
     var body: some View {
         let p = store.project
-        VStack(alignment: .leading, spacing: 12) {
-            Text("클립을 선택하면 글꼴·효과·배치를 바꿀 수 있습니다.").font(.caption).foregroundStyle(.secondary)
-            SectionTitle(text: "화면 크기")
-            Picker("", selection: Binding(get: { "\(Int(p.canvasWidth))x\(Int(p.canvasHeight))" }, set: { v in
-                if let pr = CanvasPreset.all.first(where: { "\(Int($0.w))x\(Int($0.h))" == v }) {
-                    store.updateProject(key: "canvas") { $0.canvasWidth = pr.w; $0.canvasHeight = pr.h }
+        let preset = CanvasPreset.all.first { $0.w == p.canvasWidth && $0.h == p.canvasHeight }
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 9) {
+                SectionTitle(text: "화면 비율")
+                HStack(spacing: 6) {
+                    ForEach(Self.formats) { format in
+                        ratioButton(format, selected: abs(p.canvasWidth / max(1, p.canvasHeight) - format.w / format.h) < 0.001)
+                    }
                 }
-            })) {
-                ForEach(CanvasPreset.all) { Text(L($0.id)).tag("\(Int($0.w))x\(Int($0.h))") }
-                if !CanvasPreset.all.contains(where: { $0.w == p.canvasWidth && $0.h == p.canvasHeight }) {
-                    Text("\(Int(p.canvasWidth))×\(Int(p.canvasHeight)) (원본)").tag("\(Int(p.canvasWidth))x\(Int(p.canvasHeight))")
+                Picker("화면 크기", selection: Binding(get: { preset?.id ?? "original" }, set: { id in
+                    if let choice = CanvasPreset.all.first(where: { $0.id == id }) { apply(choice) }
+                })) {
+                    ForEach(CanvasPreset.all) { Text(L($0.id)).tag($0.id) }
+                    if preset == nil {
+                        Text(verbatim: "\(Int(p.canvasWidth))×\(Int(p.canvasHeight)) (\(L("원본")))").tag("original")
+                    }
+                }.labelsHidden().frame(maxWidth: .infinity)
+                if p.duration == 0 && !p.assets.contains(where: { $0.kind == .video }) {
+                    Text("첫 영상을 가져오면 화면 크기가 원본에 맞춰집니다.")
+                        .font(.caption).foregroundStyle(Theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .labelsHidden()
-            SectionTitle(text: "프레임 레이트")
-            Picker("", selection: Binding(get: { p.fps }, set: { v in store.updateProject(key: "fps") { $0.fps = v } })) {
-                ForEach([24.0, 25, 30, 50, 60], id: \.self) { Text("\(Int($0)) fps").tag($0) }
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(text: "프레임 레이트")
+                Picker("프레임 레이트", selection: Binding(get: { p.fps }, set: { v in store.updateProject(key: "fps") { $0.fps = v } })) {
+                    ForEach([24.0, 25, 30, 50, 60], id: \.self) { Text(verbatim: "\(Int($0)) fps").tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden()
             }
-            .pickerStyle(.segmented).labelsHidden()
-            ColorPicker("배경색", selection: Binding(get: { Color(nsColor: p.background.nsColor) },
-                                                  set: { c in store.updateProject(key: "bg") { $0.background = RGBA(NSColor(c)) } }))
+            HStack {
+                SectionTitle(text: "배경색")
+                Spacer()
+                ColorPicker("배경색", selection: Binding(get: { Color(nsColor: p.background.nsColor) },
+                                                    set: { c in store.updateProject(key: "bg") { $0.background = RGBA(NSColor(c)) } }))
+                    .labelsHidden()
+            }
+            if p.duration > 0 || !p.captions.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("클립: \(p.tracks.flatMap(\.clips).count)개 · 자막: \(p.captions.count)개")
+                    Text("대본 단어: \(p.timelineWords().count)개")
+                }
+                .font(.callout.monospacedDigit()).foregroundStyle(Theme.secondaryText)
+            }
             Divider()
-            SectionTitle(text: "요약")
-            VStack(alignment: .leading, spacing: 4) {
-                Text("전체 길이: \(TimeFormat.clock(p.duration))")
-                Text("클립: \(p.tracks.flatMap(\.clips).count)개 · 자막: \(p.captions.count)개")
-                Text("대본 단어: \(p.timelineWords().count)개")
+            VStack(alignment: .leading, spacing: 9) {
+                SectionTitle(text: "빠른 작업")
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
+                    quickAction("텍스트 추가", "textformat") { store.addTextClip() }
+                    quickAction("자막 추가", "captions.bubble") { store.addCaption() }
+                    quickAction("장면 저장", "camera") { store.snapshot() }
+                        .disabled(p.duration == 0).help("현재 장면 PNG 저장")
+                    quickAction("단축키", "keyboard") { store.showShortcuts = true }
+                }
             }
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
-            Divider()
-            SectionTitle(text: "빠른 작업")
-            VStack(alignment: .leading, spacing: 6) {
-                Button { store.addTextClip() } label: { Label("텍스트(제목) 추가", systemImage: "textformat") }
-                Button { store.addCaption() } label: { Label("자막 추가", systemImage: "captions.bubble") }
-                Button { store.snapshot() } label: { Label("현재 장면 PNG 저장", systemImage: "camera") }
-                Button { store.showShortcuts = true } label: { Label("단축키 보기", systemImage: "keyboard") }
+            if p.duration > 0 {
+                Text("클립을 선택하면 글꼴·효과·배치를 바꿀 수 있습니다.").font(.caption).foregroundStyle(Theme.secondaryText)
             }
-            .buttonStyle(.borderless)
         }
         .font(.callout)
+    }
+
+    private func ratioButton(_ format: CanvasPreset, selected: Bool) -> some View {
+        let scale = 24 / max(format.w, format.h)
+        return Button {
+            if !selected { apply(format) }
+        } label: {
+            VStack(spacing: 6) {
+                RoundedRectangle(cornerRadius: 2).stroke(lineWidth: 1.5)
+                    .frame(width: format.w * scale, height: format.h * scale)
+                    .frame(height: 24)
+                Text(verbatim: format.ratio).font(.system(size: 11, weight: .medium).monospacedDigit())
+            }
+            .foregroundStyle(selected ? Theme.accentColor : Theme.secondaryText)
+            .frame(maxWidth: .infinity).frame(height: 61)
+            .background(selected ? Theme.inspectorSelection : Theme.surface, in: RoundedRectangle(cornerRadius: 8))
+            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(selected ? Theme.accentColor : Theme.inspectorBorder) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+        .help(L(format.id))
+    }
+
+    private func quickAction(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(L(title), systemImage: symbol)
+                .frame(maxWidth: .infinity, minHeight: 31)
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 }

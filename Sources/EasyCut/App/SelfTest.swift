@@ -250,10 +250,89 @@ enum SelfTest {
         check(!SpeechCheck.looksRepetitive("안녕하세요 오늘은 방송 스튜디오 녹화를 확인합니다 화면과 카메라가 잘 나오는지 봅시다 그리고 끝".split(separator: " ").map(String.init)),
               "보통 문장은 반복 아님")
         testRecoveryPerInstance()
+        testEditorState(dir)
         testExternalChange(dir)
         check(AITools.reviewExportDirectory.path.hasPrefix(dir.path), "구간 확인 영상이 ~/Movies 대신 작업 폴더로: \(AITools.reviewExportDirectory.path)")
         let notes = Updater.plainNotes("## 새 기능\n**빨라짐** [내려받기](https://example.com/a.dmg) ![그림](a.png) [빈]()")
         check(notes == "새 기능\n빨라짐 내려받기 그림 빈", "업데이트 안내에서 마크다운 링크는 글만 남김: \(notes)")
+    }
+
+    @MainActor
+    private static func testEditorState(_ dir: URL) {
+        print("▶ 프로젝트 전환과 선택 보호")
+        let store = EditorStore()
+        let own = EditorStore.recoveryURL
+        let unique = dir.appendingPathComponent(UUID().uuidString)
+        let file = unique.appendingPathExtension("easycut")
+        let broken = unique.appendingPathExtension("invalid.easycut")
+        defer {
+            store.clearRecovery()
+            for url in [file, broken] { try? FileManager.default.removeItem(at: url) }
+        }
+        store.addCaption()
+        let caption = store.selectedCaption
+        let captionsOnly = store.project
+        store.cutSelection()
+        check(store.project == captionsOnly, "클립 없이 ⌘X를 눌러도 자막 유지")
+        var prompts = 0
+        store.discardResponder = { prompts += 1; return .alertThirdButtonReturn }
+        store.newProject()
+        check(prompts == 1 && store.project == captionsOnly && store.dirty, "자막 전용 작업을 닫을 때 저장 확인과 취소")
+        check(store.preserveForUpdate(), "새 프로젝트 업데이트 전 자막 복구 파일 작성")
+        let recovered = (try? Data(contentsOf: own)).flatMap { try? JSONDecoder().decode(Project.self, from: $0) }
+        check(recovered == captionsOnly, "미디어 없는 자막 작업 복구 내용 일치")
+        try? Data("invalid".utf8).write(to: broken)
+        let opened = store.open(broken)
+        check(!opened && prompts == 1 && store.alert != nil && store.project == captionsOnly && FileManager.default.fileExists(atPath: own.path),
+              "손상된 파일 열기 실패 시 기존 작업과 복구 파일 보존")
+        store.alert = nil
+        try? JSONEncoder().encode(Project()).write(to: file)
+        check(!store.open(file) && prompts == 2 && store.project == captionsOnly && store.dirty,
+              "프로젝트 열기 취소 시 함께 가져오던 파일도 중단")
+        store.setMarkIn()
+        store.deleteSelection(ripple: false)
+        check(store.selectedCaption == nil && store.project == captionsOnly, "시작점만 지정한 상태에서 이전 자막 삭제 방지")
+        store.selectCaption(caption)
+        check(store.markIn == 0, "자막으로 이동해도 설정 중인 시작점 유지")
+        store.markOut = 1
+        store.addTextClip()
+        check(store.selection.count == 1 && store.selectedCaption == nil && store.markRange == nil,
+              "텍스트 추가 후 이전 자막과 완성된 구간 선택 해제")
+        store.copySelection()
+        store.setMarkOut()
+        store.markIn = 0
+        store.markOut = 1
+        let withText = store.project
+        store.cutSelection()
+        check(store.project == withText, "구간만 있을 때 ⌘X로 영상 삭제 방지")
+        store.projectURL = file
+        check(!store.preserveForUpdate() && store.dirty, "자동 저장이 꺼진 기존 파일에 변경이 남으면 업데이트 중단")
+        check(store.save() && store.preserveForUpdate(), "저장한 프로젝트는 업데이트 허용")
+        store.selectedBlur = UUID()
+        store.drawingBlur = true
+        store.newProject()
+        store.paste()
+        check(!store.drawingBlur && store.selectedBlur == nil && store.markRange == nil && store.project.duration == 0 && !store.dirty,
+              "새 프로젝트에 이전 구간·가리기·클립이 남지 않음")
+        store.markIn = 0
+        store.markOut = 1
+        store.selectedCaption = UUID()
+        store.open(file)
+        store.deleteSelection(ripple: false)
+        check(store.project == withText && !store.canUndo && store.markRange == nil && store.selectedCaption == nil,
+              "다시 연 프로젝트에서 이전 구간이 삭제되지 않음")
+        let missing = MediaAsset(path: dir.appendingPathComponent("없는영상.mp4").path, name: "누락", kind: .video,
+                                 duration: 4, width: 640, height: 360, hasAudio: false)
+        store.apply { $0.assets = [missing] }
+        store.addToTimeline(missing.id)
+        check(store.alert != nil && store.project.tracks == withText.tracks, "누락 파일 삽입 시 빈 클립 생성 방지")
+        store.discardResponder = { .alertSecondButtonReturn }
+        store.newProject()
+        store.addTextClip()
+        store.autosaveNow()
+        let textOnly = (try? Data(contentsOf: own)).flatMap { try? JSONDecoder().decode(Project.self, from: $0) }
+        check(textOnly == store.project && store.project.assets.isEmpty, "텍스트 클립 전용 프로젝트 복구 파일 작성")
+        store.newProject()
     }
 
     private static func fileDate(_ url: URL, _ d: Date) {

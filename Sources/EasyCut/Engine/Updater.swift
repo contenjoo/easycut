@@ -131,9 +131,10 @@ enum Updater {
             }
             // 작업 저장: 파일이 있으면 그 파일에, 새 프로젝트는 복구용 파일에 (다시 켜면 복구 제안)
             let reopen = store.projectURL
-            if store.dirty {
-                // 복구용 파일은 이 실행만의 파일이라 함께 켜 둔 다른 EasyCut의 작업을 덮어쓰지 않는다
-                if reopen != nil { store.autosaveNow() } else { store.saveRecoveryNow() }
+            guard store.preserveForUpdate() else {
+                try? FileManager.default.removeItem(at: staged)
+                store.alert = "변경 사항을 보관하지 못했습니다. 프로젝트를 저장한 뒤 업데이트를 다시 실행하세요."
+                return
             }
             try relaunchAfterReplacing(appURL, with: staged, reopen: reopen)
             installing = true
@@ -186,17 +187,19 @@ enum Updater {
     /// 앱이 끝나길 기다렸다가 새 앱으로 바꾸고 다시 여는 스크립트를 띄운다 (실패하면 원래 앱을 되돌린다)
     private static func relaunchAfterReplacing(_ app: URL, with staged: URL, reopen: URL?) throws {
         func q(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
-        let old = app.path + ".old"
+        let old = app.path + ".old-" + UUID().uuidString
         let openCmd = reopen.map { "open -a \(q(app.path)) \(q($0.path))" } ?? "open \(q(app.path))"
         let script = """
         while kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null; do sleep 0.3; done
-        rm -rf \(q(old))
-        if mv \(q(app.path)) \(q(old)) && ditto \(q(staged.path)) \(q(app.path)); then
-          rm -rf \(q(old))
-        else
-          rm -rf \(q(app.path)); mv \(q(old)) \(q(app.path))
+        if mv \(q(app.path)) \(q(old)); then
+          if ditto \(q(staged.path)) \(q(app.path)) && codesign --verify --deep --strict \(q(app.path)); then
+            rm -rf \(q(old))
+            xattr -dr com.apple.quarantine \(q(app.path)) 2>/dev/null
+          else
+            rm -rf \(q(app.path))
+            mv \(q(old)) \(q(app.path))
+          fi
         fi
-        xattr -dr com.apple.quarantine \(q(app.path)) 2>/dev/null
         rm -rf \(q(staged.deletingLastPathComponent().path))
         \(openCmd)
         """

@@ -131,7 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             let projects = urls.filter { $0.pathExtension.lowercased() == "easycut" }
             // 저장하지 않은 작업이 있으면 먼저 묻는다 (Finder 더블클릭·끌어다 놓기도 메뉴 열기와 같게)
-            if let p = projects.first, store.confirmDiscard() { store.open(p) }
+            if let p = projects.first, !store.open(p) { return }
             let media = urls.filter { $0.pathExtension.lowercased() != "easycut" }
             if !media.isEmpty { store.importFiles(media) }
         }

@@ -30,7 +30,13 @@ struct ExportSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("내보내기").font(.title2.bold())
+            HStack {
+                Label("내보내기", systemImage: "square.and.arrow.up")
+                    .font(.title2.bold())
+                Spacer()
+                Text(store.baseName).font(.callout).lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle(Theme.secondaryText)
+            }
             if let done {
                 VStack(alignment: .leading, spacing: 10) {
                     Label("내보내기 완료!", systemImage: "checkmark.circle.fill").font(.headline).foregroundStyle(.green)
@@ -59,6 +65,18 @@ struct ExportSheet: View {
                     }
                 }
             } else {
+                HStack(spacing: 10) {
+                    Image(systemName: format == .m4a ? "waveform" : "film")
+                        .foregroundStyle(Theme.accentColor)
+                    Text(L(format == .m4a ? "길이 \(TimeFormat.clock(store.project.duration))"
+                         : "출력 \(Int(outSize.width))×\(Int(outSize.height)) · 길이 \(TimeFormat.clock(store.project.duration))"))
+                        .font(.callout.monospacedDigit())
+                    Spacer()
+                    if format != .m4a {
+                        Text(verbatim: "\(store.project.fps.formatted()) fps").foregroundStyle(Theme.secondaryText)
+                    }
+                }
+                .padding(12).background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
                 Form {
                     Picker("형식", selection: $formatRaw) {
                         ForEach(ExportFormat.allCases) { Text(L($0.rawValue)).tag($0.rawValue) }
@@ -90,9 +108,8 @@ struct ExportSheet: View {
                     }
                 }
                 .formStyle(.grouped)
-                Text(L(format == .m4a ? "길이 \(TimeFormat.clock(store.project.duration))"
-                     : "출력 \(Int(outSize.width))×\(Int(outSize.height)) · 길이 \(TimeFormat.clock(store.project.duration))"))
-                    .font(.caption).foregroundStyle(.secondary)
+                .scrollContentBackground(.hidden)
+                .frame(height: 320)
                 if let error { Text(L(error)).foregroundStyle(.red).font(.callout) }
                 HStack {
                     Spacer()
@@ -104,7 +121,8 @@ struct ExportSheet: View {
             }
         }
         .padding(22)
-        .frame(width: 480)
+        .frame(width: 500)
+        .background(Theme.panelBG)
     }
 
     func start() {

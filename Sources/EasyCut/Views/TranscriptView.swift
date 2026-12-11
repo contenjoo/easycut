@@ -20,11 +20,11 @@ struct TranscriptPanel: View {
                 .help("타임라인의 영상/오디오 음성을 텍스트로 변환 (⇧⌘R)")
                 Button { store.showSTTSettings = true } label: {
                     Text("\(L(store.sttLanguage.name)) · \(store.sttEngine == .apple ? "Apple" : "Whisper")")
-                        .font(.caption)
+                        .font(.caption).lineLimit(1).truncationMode(.middle)
                 }
                 .buttonStyle(.borderless)
                 .help("인식 엔진/언어 설정")
-                Spacer()
+                Spacer(minLength: 0)
             }
             .padding(10)
 
@@ -56,18 +56,8 @@ struct TranscriptPanel: View {
             }
             Divider()
             if words.isEmpty {
-                VStack(spacing: 10) {
-                    Spacer()
-                    Image(systemName: "text.bubble").font(.system(size: 36)).foregroundStyle(.secondary)
-                    Text("아직 대본이 없습니다").font(.headline)
-                    Text("영상을 타임라인에 올리고 [음성 인식]을 누르면\n말한 내용이 텍스트로 나타납니다.\n\n텍스트를 선택해 ⌫ 를 누르면\n그 부분이 영상에서 잘려 나갑니다.")
-                        .font(.callout)
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                }
-                .frame(maxWidth: .infinity)
-                .padding()
+                PanelPlaceholder(icon: "text.bubble", title: "아직 대본이 없습니다",
+                                 detail: "영상이나 오디오를 추가하고 음성 인식을 누르세요. 대본에서 단어를 지우면 해당 구간의 영상도 잘립니다.")
             } else {
                 TranscriptTextView(store: store, selectedCount: $selectedCount)
                 Divider()

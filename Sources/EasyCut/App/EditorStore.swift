@@ -87,7 +87,9 @@ final class EditorStore: ObservableObject {
     @AppStorage("sttLanguage") var sttLanguageID: String = "ko-KR"
     @AppStorage("whisperModel") var whisperModelID: String = WhisperModel.all[0].id
     /// 자막을 지우면 그 구간 영상도 함께 잘라낸다
-    @AppStorage("captionCutsVideo") var captionCutsVideo = true
+    @AppStorage("captionCutsVideo") var captionCutsVideo = true {
+        willSet { objectWillChange.send() }
+    }
     /// 바뀔 때마다 프로젝트 파일에 자동 저장 (저장한 적 없는 프로젝트의 복구용 파일은 이 설정과 상관없이 항상 보관)
     @AppStorage("autosave") var autosaveEnabled = true
 
@@ -99,6 +101,8 @@ final class EditorStore: ObservableObject {
     lazy var control = ControlServer(store: self)
     lazy var recording = RecordController(store: self)
 
+    // 가져오기를 시작한 프로젝트가 바뀌면 뒤늦게 도착한 파일을 새 프로젝트에 넣지 않는다.
+    private var editingSession = UUID()
     private var undoStack: [Project] = []
     private var redoStack: [Project] = []
     private var lastCoalesceKey: String?
@@ -243,12 +247,16 @@ final class EditorStore: ObservableObject {
 
     /// 파일을 미디어 목록에 추가. place가 있으면 타임라인에도 놓는다.
     func importFiles(_ urls: [URL], place: (track: Int, time: Double)? = nil, subtitles: [Caption] = []) {
-        Task { await importFilesNow(urls, place: place, subtitles: subtitles) }
+        Task { [editingSession] in
+            guard editingSession == self.editingSession else { return }
+            await importFilesNow(urls, place: place, subtitles: subtitles)
+        }
     }
 
     /// 영상 링크(유튜브 등)에서 받아 가져오기. 성공하면 받은 파일 경로
     @discardableResult
     func importLink(_ link: String, options: LinkImporter.Options) async -> URL? {
+        let session = editingSession
         let key = "링크 영상"
         converting[key] = JobProgress(value: 0, message: "준비 중…")
         leftTab = .media
@@ -257,23 +265,26 @@ final class EditorStore: ObservableObject {
             let r = try await LinkImporter.download(link, options: options) { v, m in
                 Task { @MainActor [weak self] in if self?.converting[key] != nil { self?.converting[key] = JobProgress(value: v, message: m) } }
             }
+            guard session == editingSession else { return nil }
             let file = r.file
             // VP9·AV1 등 편집에 맞지 않는 코덱이면 MKV처럼 변환해서 가져온다 (이름은 원래 제목 유지)
             let force: Set<URL> = MediaConverter.needsTranscode(file) ? [file] : []
             await importFilesNow([file], place: nil, subtitles: r.subtitles, convert: force)
-            return r.file
+            return session == editingSession ? r.file : nil
         } catch {
-            if !(error is CancellationError) { alert = error.localizedDescription }
+            if session == editingSession && !(error is CancellationError) { alert = error.localizedDescription }
             return nil
         }
     }
 
     private func importFilesNow(_ urls: [URL], place: (track: Int, time: Double)?, subtitles: [Caption], convert: Set<URL> = []) async {
         do {
+            let session = editingSession
             var added: [MediaAsset] = []
             var failed: [String] = []
             var embeddedSubs: [Caption] = subtitles
             for url in urls {
+                guard session == editingSession else { return }
                 if let existing = project.assets.first(where: { $0.path == url.path || $0.originalPath == url.path }) { added.append(existing); continue }
                 do {
                     if MediaConverter.needsConversion(url) || convert.contains(url) {
@@ -293,6 +304,7 @@ final class EditorStore: ObservableObject {
                     }
                 } catch { failed.append(error.localizedDescription) }
             }
+            guard session == editingSession else { return }
             if !failed.isEmpty { alert = failed.joined(separator: "\n") }
             guard !added.isEmpty else { return }
             let wasEmpty = project.duration == 0
@@ -337,6 +349,7 @@ final class EditorStore: ObservableObject {
 
     func addToTimeline(_ assetID: UUID, track: Int? = nil, at time: Double? = nil) {
         guard let a = project.asset(assetID) else { return }
+        guard !a.isMissing else { alert = "\(a.name) 파일을 찾을 수 없습니다."; return }
         apply { p in
             if let track { p.insert(asset: a, track: track, at: time ?? p.trackEnd(track)) } else { Self.autoPlace(a, in: &p, at: time) }
         }
@@ -351,28 +364,50 @@ final class EditorStore: ObservableObject {
 
     // MARK: 프로젝트 파일
 
+    // 프로젝트를 바꿀 때 이전 구간·클립을 대상으로 한 명령이 새 프로젝트에 적용되지 않도록 한다.
+    private func resetEditingState() {
+        editingSession = UUID()
+        autosaveTask?.cancel()
+        rebuildTask?.cancel()
+        undoStack.removeAll()
+        redoStack.removeAll()
+        lastCoalesceKey = nil
+        naturalEditBackup = nil
+        clipboard.removeAll()
+        silencePreview = []
+        beginMarking()
+        clearMarks()
+        drawingBlur = false
+        player.clear()
+    }
+
     func newProject() {
         guard confirmDiscard() else { return }
-        undoStack.removeAll(); redoStack.removeAll()
-        player.clear()
+        resetEditingState()
         project = Project()
-        naturalEditBackup = nil
         projectURL = nil
         dirty = false
-        selection = []
         timelineVersion += 1
         clearRecovery()
     }
 
-    func confirmDiscard() -> Bool {
-        guard dirty, project.duration > 0 || !project.assets.isEmpty else { return true }
+    /// 셀프테스트에서 저장 확인창의 응답을 지정한다.
+    var discardResponder: (() -> NSApplication.ModalResponse)?
+
+    private func askAboutDiscard() -> NSApplication.ModalResponse {
+        if let discardResponder { return discardResponder() }
         let a = NSAlert()
         a.messageText = "저장하지 않은 변경 사항이 있습니다."
         a.informativeText = "저장하지 않고 계속할까요?"
         a.addButton(withTitle: "저장")
         a.addButton(withTitle: "저장 안 함")
         a.addButton(withTitle: "취소")
-        switch a.localized().runModal() {
+        return a.localized().runModal()
+    }
+
+    func confirmDiscard() -> Bool {
+        guard dirty else { return true }
+        switch askAboutDiscard() {
         case .alertFirstButtonReturn: return save()
         case .alertSecondButtonReturn: clearRecovery(); return true
         default: return false
@@ -380,34 +415,44 @@ final class EditorStore: ObservableObject {
     }
 
     func openPanel() {
-        guard confirmDiscard() else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "easycut") ?? .json, .json]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         open(url)
     }
 
-    func open(_ url: URL) {
+    @discardableResult
+    func open(_ url: URL, discardingChanges: Bool = false) -> Bool {
         do {
-            let date = RecoveryFiles.modificationDate(url)
-            let data = try Data(contentsOf: url)
-            let p = try JSONDecoder().decode(Project.self, from: data)
-            undoStack.removeAll(); redoStack.removeAll()
+            // 열 수 없는 파일을 고르거나 열기를 취소한 경우 기존 복구 파일을 유지한다.
+            func readProject() throws -> (Project, Date?) {
+                let date = RecoveryFiles.modificationDate(url)
+                return (try JSONDecoder().decode(Project.self, from: Data(contentsOf: url)), date)
+            }
+            var (p, date) = try readProject()
+            if !discardingChanges && dirty {
+                guard confirmDiscard() else { return false }
+                // 확인창에서 같은 경로로 저장했을 수 있다.
+                if projectURL == url || date != RecoveryFiles.modificationDate(url) {
+                    (p, date) = try readProject()
+                }
+            }
+            resetEditingState()
             project = p
-            naturalEditBackup = nil
             projectURL = url
             projectFileDate = date
             externalChangePending = false
             dirty = false
-            selection = []
             timelineVersion += 1
             clearRecovery()
             for a in p.assets { media.prepare(a) }
             scheduleRebuild(immediate: true)
             restoreConvertedAssets()
             NSDocumentController.shared.noteNewRecentDocumentURL(url)
+            return true
         } catch {
             alert = "프로젝트를 열 수 없습니다: \(error.localizedDescription)"
+            return false
         }
     }
 
@@ -415,11 +460,13 @@ final class EditorStore: ObservableObject {
     func restoreConvertedAssets() {
         let targets = project.assets.filter { $0.isMissing && $0.originalPath.map { FileManager.default.fileExists(atPath: $0) } == true }
         guard !targets.isEmpty else { return }
-        Task {
+        Task { [editingSession] in
             for a in targets {
+                guard editingSession == self.editingSession else { return }
                 guard let orig = a.originalPath else { continue }
                 converting[a.name] = JobProgress(value: 0, message: "다시 변환 중…")
-                if let r = try? await MediaConverter.convert(URL(fileURLWithPath: orig), progress: { _, _ in }) {
+                if let r = try? await MediaConverter.convert(URL(fileURLWithPath: orig), progress: { _, _ in }),
+                   editingSession == self.editingSession {
                     apply { p in if let i = p.assets.firstIndex(where: { $0.id == a.id }) { p.assets[i].path = r.video.path } }
                     if let fixed = project.asset(a.id) { media.prepare(fixed) }
                 }
@@ -442,7 +489,7 @@ final class EditorStore: ObservableObject {
             switch askAboutExternalChange(u) {
             case .overwrite: keepExternalVersion(u)
             case .saveAs: return save(as: true)
-            case .reopen: open(u); return false
+            case .reopen: open(u, discardingChanges: true); return false
             case .cancel: externalChangePending = true; return false
             }
         }
@@ -479,16 +526,21 @@ final class EditorStore: ObservableObject {
             apply { p in
                 for id in ids { if let n = p.split(clip: id, at: t) { newIDs.append(n) } }
             }
-            if !newIDs.isEmpty { selection = Set(newIDs) }
+            if !newIDs.isEmpty { selectClips(Set(newIDs)) }
         }
         showToast("분할")
     }
 
+    func cutMarkedRange() {
+        guard let r = markRange else { return }
+        apply { $0.rippleDelete(from: r.lowerBound, to: r.upperBound) }
+        clearMarks()
+        showToast("구간 삭제")
+    }
+
     func deleteSelection(ripple: Bool) {
-        if let r = markRange, selection.isEmpty {
-            apply { $0.rippleDelete(from: r.lowerBound, to: r.upperBound) }
-            clearMarks()
-            showToast("구간 삭제")
+        if markRange != nil, selection.isEmpty {
+            cutMarkedRange()
             return
         }
         if selection.isEmpty, let cid = selectedCaption {
@@ -523,7 +575,7 @@ final class EditorStore: ObservableObject {
                 newIDs.insert(n.id)
             }
         }
-        selection = newIDs
+        selectClips(newIDs)
     }
 
     func copySelection() {
@@ -535,6 +587,7 @@ final class EditorStore: ObservableObject {
     }
 
     func cutSelection() {
+        guard !selection.isEmpty else { return }
         copySelection()
         deleteSelection(ripple: false)
     }
@@ -557,7 +610,7 @@ final class EditorStore: ObservableObject {
                 newIDs.insert(n.id)
             }
         }
-        selection = newIDs
+        selectClips(newIDs)
     }
 
     // MARK: 그룹 · 합치기
@@ -593,8 +646,15 @@ final class EditorStore: ObservableObject {
         showToast(parts.isEmpty ? "합칠 수 있는 클립이 없습니다 (같은 트랙에서 이웃한 클립을 선택하세요)" : parts.joined(separator: ", "))
     }
 
+    private func selectClips(_ ids: Set<UUID>) {
+        selectedCaption = nil
+        selectedBlur = nil
+        if markRange != nil { clearMarks() }
+        selection = ids
+    }
+
     func selectAll() {
-        selection = Set(project.tracks.flatMap(\.clips).map(\.id))
+        selectClips(Set(project.tracks.flatMap(\.clips).map(\.id)))
     }
 
     func setSpeed(_ s: Double, for ids: Set<UUID>? = nil) {
@@ -747,7 +807,7 @@ final class EditorStore: ObservableObject {
             let ti = max(1, p.tracks.count - 1)
             id = p.insertText("텍스트를 입력하세요", track: ti, at: t)
         }
-        if let id { selection = [id] }
+        if let id { selectClips([id]) }
     }
 
     func addTrack() {
@@ -776,8 +836,14 @@ final class EditorStore: ObservableObject {
         return min(a, b)...max(a, b)
     }
 
-    func setMarkIn() { selection = []; markIn = time; if let o = markOut, o < time { markOut = nil }; showToast("시작 지점 (I) \(TimeFormat.clock(time))") }
-    func setMarkOut() { selection = []; markOut = time; if let i = markIn, i > time { markIn = nil }; showToast("끝 지점 (O) \(TimeFormat.clock(time))") }
+    func beginMarking() {
+        selection = []
+        selectedCaption = nil
+        selectedBlur = nil
+    }
+
+    func setMarkIn() { beginMarking(); markIn = time; if let o = markOut, o < time { markOut = nil }; showToast("시작 지점 (I) \(TimeFormat.clock(time))") }
+    func setMarkOut() { beginMarking(); markOut = time; if let i = markIn, i > time { markIn = nil }; showToast("끝 지점 (O) \(TimeFormat.clock(time))") }
     func clearMarks() { markIn = nil; markOut = nil }
 
     // MARK: 재생 이동
@@ -1008,11 +1074,20 @@ final class EditorStore: ObservableObject {
 
     // MARK: 자막
 
+    func selectCaption(_ id: UUID?) {
+        if id != nil {
+            selection = []
+            selectedBlur = nil
+            if markRange != nil { clearMarks() }
+        }
+        selectedCaption = id
+    }
+
     func addCaption() {
         let t = time
         let c = Caption(start: t, end: t + 3, text: "새 자막")
         apply { $0.captions.append(c) }
-        selectedCaption = c.id
+        selectCaption(c.id)
         leftTab = .captions
     }
 
@@ -1163,9 +1238,23 @@ final class EditorStore: ObservableObject {
     }
 
     /// 새 프로젝트를 이 실행의 복구용 파일에 보관 (창 제목의 '편집됨'은 유지)
-    func saveRecoveryNow() {
-        guard projectURL == nil, !project.assets.isEmpty, let data = encodedProject() else { return }
-        try? RecoveryFiles.write(data)
+    @discardableResult
+    func saveRecoveryNow() -> Bool {
+        guard projectURL == nil, dirty, let data = encodedProject() else { return false }
+        do {
+            try RecoveryFiles.write(data)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// 업데이트로 재실행하기 전에 현재 변경이 디스크에 남았는지 확인한다.
+    func preserveForUpdate() -> Bool {
+        guard dirty else { return true }
+        if projectURL == nil { return saveRecoveryNow() }
+        autosaveNow()
+        return !dirty
     }
 
     private func encodedProject() -> Data? {
@@ -1254,7 +1343,7 @@ final class EditorStore: ObservableObject {
     /// 끝난 실행(강제 종료 등)이 저장하지 않고 남긴 프로젝트가 있으면 가장 최근 것 하나를 복구할지 묻는다.
     /// 실행 중인 다른 EasyCut의 복구 파일은 건드리지 않고, 나머지는 다음 실행에 다시 묻는다.
     func offerRecovery() {
-        guard projectURL == nil, project.assets.isEmpty else { return }
+        guard projectURL == nil, !dirty, project.assets.isEmpty else { return }
         RecoveryFiles.removeStaleLocks()
         for url in RecoveryFiles.leftovers() {
             // 읽을 수 없는 파일은 지우지 않고 건너뛴다
@@ -1275,11 +1364,10 @@ final class EditorStore: ObservableObject {
             guard restore else { RecoveryFiles.remove(url); return }
             // 이 실행의 복구 파일로 먼저 옮겨 담은 뒤에 지난 파일을 지운다 (옮기지 못하면 남겨 둔다)
             if (try? RecoveryFiles.write(data)) != nil { RecoveryFiles.remove(url) }
-            undoStack.removeAll(); redoStack.removeAll()
+            resetEditingState()
             project = p
             projectURL = nil
             dirty = true
-            selection = []
             timelineVersion += 1
             for a in p.assets { media.prepare(a) }
             scheduleRebuild(immediate: true)

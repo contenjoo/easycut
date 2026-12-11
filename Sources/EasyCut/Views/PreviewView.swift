@@ -47,34 +47,21 @@ struct PreviewPane: View {
         VStack(spacing: 0) {
             HStack {
                 Label("미리보기", systemImage: "play.rectangle")
-                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                    .font(.system(size: 13, weight: .semibold))
                 Spacer()
-                Text("\(Int(store.project.canvasWidth)) × \(Int(store.project.canvasHeight))")
-                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(.tertiary)
+                Text(verbatim: "\(Int(store.project.canvasWidth)) × \(Int(store.project.canvasHeight))   ·   \(store.project.fps.formatted()) fps")
+                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.secondaryText)
             }
-            .padding(.horizontal, 16).padding(.vertical, 12)
+            .padding(.horizontal, 16).frame(height: 40)
             .background(Theme.panelBG)
             ZStack {
-                Color.black
-                PlayerLayerView(player: player.player)
-                    .aspectRatio(store.project.canvasWidth / max(1, store.project.canvasHeight), contentMode: .fit)
-                    .overlay { BlurOverlay(store: store, player: player) }
                 if store.project.duration == 0 {
-                    VStack(spacing: 12) {
-                        Image(systemName: "plus.rectangle.on.rectangle")
-                            .font(.system(size: 34, weight: .light)).foregroundStyle(.secondary)
-                        Text("첫 장면을 추가하세요").font(.title3.weight(.semibold))
-                        Text("영상·사진·오디오를 끌어 놓으세요")
-                            .font(.callout).foregroundStyle(.secondary)
-                        HStack(spacing: 10) {
-                            Button("파일 가져오기") { store.importPanel() }
-                                .buttonStyle(.borderedProminent)
-                            Button("영상 만들기") { store.showVideoGeneration = true }
-                                .buttonStyle(.bordered)
-                        }
-                        .controlSize(.large).padding(.top, 6)
-                    }
-                    .foregroundStyle(.white.opacity(0.85))
+                    EmptyPreview(store: store, dropping: dropping)
+                } else {
+                    Color.black
+                    PlayerLayerView(player: player.player)
+                        .aspectRatio(store.project.canvasWidth / max(1, store.project.canvasHeight), contentMode: .fit)
+                        .overlay { BlurOverlay(store: store, player: player) }
                 }
                 if dropping {
                     RoundedRectangle(cornerRadius: 12)
@@ -103,7 +90,84 @@ struct PreviewPane: View {
                 return true
             }
             TransportBar(store: store, player: player)
+                .disabled(store.project.duration == 0)
         }
+    }
+}
+
+private struct EmptyPreview: View {
+    @ObservedObject var store: EditorStore
+    let dropping: Bool
+    private var hasAssets: Bool { !store.project.assets.isEmpty }
+
+    var body: some View {
+        ZStack {
+            RadialGradient(colors: [Theme.surface, Color(nsColor: Theme.ruler)],
+                           center: .center, startRadius: 0, endRadius: 360)
+            if !dropping {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(Theme.secondaryText.opacity(0.24), style: StrokeStyle(lineWidth: 1, dash: [6, 5]))
+                    .padding(14)
+            }
+            VStack(spacing: 0) {
+                HStack(spacing: -12) {
+                    mediaIcon("photo", color: .mint).rotationEffect(.degrees(-13))
+                    mediaIcon("play.fill", color: Theme.accentColor).offset(y: -6).zIndex(1)
+                    mediaIcon("waveform", color: .purple).rotationEffect(.degrees(13))
+                }
+                .accessibilityHidden(true)
+                .padding(.bottom, 19)
+                Text(L(hasAssets ? "타임라인에 미디어를 추가하세요" : "첫 장면을 추가하세요"))
+                    .font(.system(size: 20, weight: .semibold))
+                Text(L(hasAssets ? "보관함에서 미디어를 두 번 클릭하거나 타임라인으로 끌어 놓으세요." : "영상·사진·오디오를 이곳에 끌어 놓으세요."))
+                    .font(.system(size: 13)).foregroundStyle(Theme.secondaryText)
+                    .multilineTextAlignment(.center).padding(.top, 6)
+                HStack(spacing: 10) {
+                    if hasAssets {
+                        Menu {
+                            ForEach(store.project.assets) { asset in
+                                Button(asset.name) { store.addToTimeline(asset.id) }
+                                    .disabled(asset.isMissing)
+                            }
+                        } label: { Label("타임라인에 추가", systemImage: "plus") }
+                        .fixedSize().controlSize(.large)
+                        startButton("파일 가져오기", icon: "folder") { store.importPanel() }
+                    } else {
+                        startButton("파일 가져오기", icon: "plus", primary: true) { store.importPanel() }
+                            .accessibilityIdentifier("preview-start")
+                            .help("미디어 가져오기 (⌘I)")
+                        startButton("프로젝트 열기", icon: "folder") { store.openPanel() }
+                            .help("프로젝트 열기 (⌘O)")
+                    }
+                }
+                .padding(.top, 18)
+            }
+            .padding(.horizontal, 24)
+        }
+    }
+
+    private func startButton(_ title: String, icon: String, primary: Bool = false,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(L(title), systemImage: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .padding(.horizontal, 16).frame(height: 34)
+                .foregroundStyle(.white)
+                .background(primary ? Theme.action : Theme.surface, in: RoundedRectangle(cornerRadius: 8))
+                .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.inspectorBorder) }
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
+    private func mediaIcon(_ symbol: String, color: Color) -> some View {
+        Image(systemName: symbol).font(.system(size: 22, weight: .medium))
+            .foregroundStyle(.white)
+            .frame(width: 56, height: 46)
+            .background(color.opacity(0.4).gradient)
+            .background(Theme.panelBG)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(color.opacity(0.7), lineWidth: 1) }
+            .shadow(color: .black.opacity(0.28), radius: 6, y: 4)
     }
 }
 
@@ -238,7 +302,6 @@ func loadURLs(_ providers: [NSItemProvider], _ done: @escaping ([URL]) -> Void) 
 struct TransportBar: View {
     @ObservedObject var store: EditorStore
     @ObservedObject var player: PlayerController
-    @State private var scrubbing = false
 
     var body: some View {
         VStack(spacing: 6) {
@@ -250,9 +313,11 @@ struct TransportBar: View {
                     if editing { player.pause() }
                 }
                 .controlSize(.small)
+                .accessibilityLabel("재생 위치")
+                .accessibilityValue(TimeFormat.clock(player.time))
                 Text(TimeFormat.clock(player.duration))
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .font(.system(.callout, design: .monospaced))
+                    .foregroundStyle(Theme.secondaryText)
             }
             HStack(spacing: 10) {
                 SpeedControl(player: player)
@@ -266,6 +331,7 @@ struct TransportBar: View {
                     Image(systemName: "captions.bubble")
                 }
                 .toggleStyle(.button)
+                .accessibilityLabel("미리보기 자막 표시")
                 .help("미리보기 자막 표시")
                 PreviewVolumeControl(player: player)
                 LevelMeter(level: player.level)
@@ -273,7 +339,7 @@ struct TransportBar: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 12)
+        .padding(.vertical, 9)
         .background(Theme.panelBG)
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -288,6 +354,7 @@ struct TransportBar: View {
                     .font(.system(size: 15, weight: .bold)).frame(width: 32, height: 26)
             }
             .buttonStyle(.borderedProminent).help("재생/일시정지 (Space)")
+            .accessibilityLabel("재생/일시정지 (Space)")
             .accessibilityIdentifier("preview-play")
             iconButton("chevron.right", "다음 프레임 (.)") { player.step(frames: 1, fps: store.project.fps) }
             if extended { iconButton("goforward.5", "5초 앞으로 (⇧→)") { store.seek(player.time + 5) } }
@@ -297,9 +364,9 @@ struct TransportBar: View {
     }
 
     func iconButton(_ name: String, _ help: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: name).frame(width: 20, height: 20) }
+        Button(action: action) { Image(systemName: name).frame(width: 24, height: 24).contentShape(Rectangle()) }
             .buttonStyle(.borderless)
-            .help(L(help))
+            .help(L(help)).accessibilityLabel(L(help))
     }
 }
 
