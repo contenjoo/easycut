@@ -19,6 +19,7 @@ const tauri = window.__TAURI__;
 const invoke = (cmd, args) => tauri.core.invoke(cmd, args);
 const listen = (ev, f) => tauri.event.listen(ev, f);
 const $ = (s) => document.querySelector(s);
+const iconSVG = (id) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#${id}"/></svg>`;
 
 // MARK: 상태
 
@@ -134,18 +135,19 @@ function initSplitters() {
   const set = (k, v) => { root.style.setProperty(`--${k}`, v + "px"); localStorage.setItem("pane." + k, String(v)); };
   set("left-w", Math.max(240, Math.min(300, get("left-w", 250))));
   set("right-w", Math.max(320, Math.min(380, get("right-w", 340))));
-  set("tl-h", Math.max(180, Math.min(innerHeight * 0.36, get("tl-h", 230))));
+  // CSS의 초기 높이는 기본 3개 트랙과 눈금자, 자막, 도구 막대, 스크롤바를 모두 포함한다.
+  if (localStorage.getItem("pane.tl-h")) set("tl-h", Math.max(150, get("tl-h", 0)));
   document.querySelectorAll("[data-split]").forEach((h) => {
     h.onmousedown = (e) => {
       e.preventDefault();
       const kind = h.dataset.split;
       const sx = e.clientX, sy = e.clientY;
-      const start = { left: get("left-w", 250), right: get("right-w", 340), timeline: get("tl-h", 230) }[kind];
+      const start = { left: get("left-w", 250), right: get("right-w", 340), timeline: $("#timeline-wrap").offsetHeight }[kind];
       document.body.classList.add("resizing");
       const move = (ev) => {
         if (kind === "left") set("left-w", Math.max(240, Math.min(300, innerWidth - get("right-w", 340) - 410, start + ev.clientX - sx)));
         if (kind === "right") set("right-w", Math.max(320, Math.min(380, innerWidth - get("left-w", 250) - 410, start - (ev.clientX - sx))));
-        if (kind === "timeline") set("tl-h", Math.max(150, Math.min(innerHeight - 260, start - (ev.clientY - sy))));
+        if (kind === "timeline") set("tl-h", Math.max(150, Math.min(innerHeight - 300, start - (ev.clientY - sy))));
         timeline?.refresh();
         player?.refresh();
       };
@@ -191,6 +193,14 @@ export function setState(v) {
   S.canRedo = v.canRedo;
   const alive = new Set(U.clips().map((x) => x.c.id));
   S.sel = new Set([...S.sel].filter((id) => alive.has(id)));
+  if (S.selCap && !S.project.captions.some(c => c.id === S.selCap)) S.selCap = null;
+  const duration = U.duration();
+  if (!duration || S.time > duration) {
+    if (player?.playing) player.pause();
+    S.time = duration;
+    $("#scrub-bar").value = duration ? 1 : 0;
+  }
+  if (!duration || S.markIn > duration || S.markOut > duration) S.markIn = S.markOut = null;
   const wid = new Set(S.words.map((w) => w.id));
   S.selWords = new Set([...S.selWords].filter((id) => wid.has(id)));
   render();
@@ -203,6 +213,15 @@ export async function run(cmd, args) {
     const operation = invoke(cmd, args);
     pendingEdit = operation.catch(() => null);
     const v = await operation;
+    if (v?.project && (cmd === "open_project" || cmd === "new_project")) {
+      player?.pause();
+      S.time = 0;
+      S.markIn = S.markOut = S.selCap = null;
+      S.sel.clear();
+      S.selWords.clear();
+      $("#tl-scroll").scrollTo(0, 0);
+      reportUi();
+    }
     if (v && v.project) setState(v);
     return v;
   } catch (e) {
@@ -217,7 +236,20 @@ function render() {
   document.title = `${name} — EasyCut`;
   $('[data-cmd="undo"]').disabled = !S.canUndo;
   $('[data-cmd="redo"]').disabled = !S.canRedo;
-  $("#empty-hint").style.display = U.clips().length ? "none" : "";
+  const hasClips = U.clips().length > 0;
+  const empty = !hasClips && !S.project?.captions.length;
+  $("#stage").classList.toggle("empty", empty);
+  $('#toolbar [data-cmd="export"]').classList.toggle("primary", hasClips);
+  document.querySelectorAll('.playback-controls button, #scrub-bar, #tl-toolbar [data-cmd="markIn"], #tl-toolbar [data-cmd="markOut"], #tl-toolbar [data-cmd="delete"]').forEach(el => { el.disabled = empty; });
+  $('#tl-toolbar [data-cmd="split"]').disabled = !hasClips;
+  if (empty) {
+    const hasAssets = !!S.project?.assets.length;
+    $("#empty-hint h2").textContent = hasAssets ? L("미디어를 타임라인에 추가하세요") : L("첫 장면을 추가하세요");
+    $("#empty-hint .hint").textContent = hasAssets ? L("보관함에서 파일을 두 번 클릭하세요.") : L("영상·사진·오디오를 끌어 놓으세요");
+    $('#empty-hint [data-cmd="showMedia"]').hidden = !hasAssets;
+    $('#empty-hint [data-cmd="import"]').classList.toggle("primary", !hasAssets);
+    $('#empty-hint [data-cmd="open"]').hidden = hasAssets;
+  }
   renderMedia();
   renderTranscript();
   renderCaptions();
@@ -225,7 +257,7 @@ function render() {
   timeline?.refresh();
   player?.refresh();
   $("#dur").textContent = U.fmt(U.duration());
-  if ($("#preview-size")) $("#preview-size").textContent = S.project ? `${S.project.canvasWidth} × ${S.project.canvasHeight}` : "";
+  if ($("#preview-size")) $("#preview-size").textContent = S.project ? `${S.project.canvasWidth} × ${S.project.canvasHeight}  ·  ${S.project.fps} fps` : "";
   $("#cc-btn")?.classList.toggle("on", !!S.project?.showCaptions);
   showTime();
 }
@@ -271,9 +303,14 @@ function renderMedia() {
   const el = $("#tab-media");
   const p = S.project;
   const kinds = { video: T("video"), audio: T("audio"), image: T("image") };
-  el.innerHTML = `<div class="media-panel-head"><div><b>${L("미디어")}</b><span class="hint">${L("{}개", p?.assets.length || 0)}</span></div><button class="primary" id="m-import">＋ ${L("파일 가져오기")}</button><button class="media-link" id="m-link" title="Ctrl+Shift+I">${L("링크로 가져오기")}</button></div>`;
+  el.innerHTML = `<div class="media-panel-head">
+    <b>${L("미디어 보관함")} <span class="hint">${p?.assets.length || ""}</span></b>
+    <div class="media-actions">
+      <button id="m-import" title="Ctrl+I">${iconSVG("folder")}${L("파일 가져오기")}<kbd>Ctrl+I</kbd></button>
+      <button id="m-link" title="Ctrl+Shift+I">${iconSVG("link-icon")}${L("링크로 가져오기")}<kbd>Ctrl+Shift+I</kbd></button>
+    </div></div>`;
   if (!p?.assets.length) {
-    el.innerHTML += `<p class="hint">${T("noMedia")}</p>`;
+    el.insertAdjacentHTML("beforeend", `<div class="media-empty hint">${L("가져온 파일을 여기에 모읍니다. 첫 파일은 타임라인에도 바로 추가됩니다.")}</div>`);
   } else {
     const grid = document.createElement("div");
     grid.className = "assets";
@@ -283,8 +320,8 @@ function renderMedia() {
       d.title = a.path;
       const missing = S.missing.includes(a.id);
       d.dataset.id = a.id;
-      d.innerHTML = `<div class="thumb ${a.kind}">${a.kind === "audio" ? "🎵" : ""}</div>
-        <div class="k">${kinds[a.kind] || a.kind}${a.duration ? " · " + U.fmt(a.duration) : ""}${a.words ? " · 💬" : ""}</div><div class="n"></div>
+      d.innerHTML = `<div class="thumb ${a.kind}">${a.kind === "audio" ? iconSVG("sound") : ""}</div>
+        <div class="n"></div><div class="k">${kinds[a.kind] || a.kind}${a.duration ? " · " + U.fmt(a.duration) : ""}${a.words ? iconSVG("lines") : ""}</div>
         ${missing ? `<div class="miss">⚠ ${L("파일 없음")} <button class="mini relink">${L("다시 연결…")}</button></div>` : ""}
         <div class="row"><button class="add">＋</button><button class="rm">✕</button></div>`;
       if (missing) d.querySelector(".relink").onclick = async (e) => {
@@ -295,6 +332,8 @@ function renderMedia() {
       d.querySelector(".n").textContent = a.name;
       d.querySelector(".add").title = T("addToTimeline");
       d.querySelector(".rm").title = T("remove");
+      d.querySelector(".add").setAttribute("aria-label", T("addToTimeline"));
+      d.querySelector(".rm").setAttribute("aria-label", T("remove"));
       d.querySelector(".add").onclick = () => run("add_to_timeline", { asset: a.id, time: null });
       d.querySelector(".rm").onclick = () => run("remove_asset", { asset: a.id });
       d.ondblclick = () => run("add_to_timeline", { asset: a.id, time: S.time });
@@ -433,9 +472,9 @@ function renderInspector() {
   const contextChanged = inspectorView.context !== context;
   if (contextChanged) { inspectorView.context = context; inspectorView.section = clip && kind !== "text" && kind !== "audio" ? "effects" : "basic"; }
   const section = inspectorView.section;
-  const title = clip ? (kind === "text" ? L("텍스트") : asset?.name || L("클립")) : cap ? L("자막") : selected.length ? L("여러 클립") : L("프로젝트");
-  const icon = clip ? ({ text: "Aa", video: "▣", audio: "≋", image: "▧" }[kind]) : cap ? "▤" : "☷";
-  const subtitle = clip ? L("시작 {} · 길이 {}", U.fmt(clip.start), U.fmt(U.clipDur(clip))) : cap ? `${U.fmt(cap.start)} – ${U.fmt(cap.end)}` : L("편집 속성");
+  const title = clip ? (kind === "text" ? L("텍스트") : asset?.name || L("클립")) : cap ? L("자막") : selected.length ? L("여러 클립") : L("프로젝트 설정");
+  const icon = iconSVG(clip ? ({ text: "type", video: "film", audio: "sound", image: "photo" }[kind]) : cap ? "caption" : "tune");
+  const subtitle = clip ? L("시작 {} · 길이 {}", U.fmt(clip.start), U.fmt(U.clipDur(clip))) : cap ? `${U.fmt(cap.start)} – ${U.fmt(cap.end)}` : selected.length ? L("{}개 클립 선택됨", selected.length) : S.path ? S.path.split(/[\\/]/).pop() : T("newProject");
   const oldScroll = contextChanged ? 0 : root.querySelector(".inspector-body")?.scrollTop || 0;
   root.innerHTML = `<div class="inspector-context" data-testid="inspector-context-header"><div class="inspector-heading"><span class="inspector-context-icon" aria-hidden="true">${icon}</span><div><h2>${esc(title)}</h2><p>${esc(subtitle)}</p></div></div>${clip || cap ? `<nav class="inspector-tabs" aria-label="${L("편집 속성")}" data-testid="inspector-tabs">${[["basic", "기본"], ["effects", "효과"], ["layout", "배치"]].map(([id, label]) => `<button type="button" data-section="${id}" data-testid="inspector-tab-${id}" class="${section === id ? "on" : ""}" aria-pressed="${section === id}">${L(label)}</button>`).join("")}</nav>` : ""}</div><div class="inspector-body"></div>`;
   root.querySelectorAll("[data-section]").forEach((b) => { b.onclick = () => { inspectorView.section = b.dataset.section; root.querySelector(".inspector-body").scrollTop = 0; renderInspector(); }; });
@@ -476,26 +515,52 @@ function renderInspector() {
     el.innerHTML = `<h3>${L("속도 한꺼번에")}</h3>${speedGrid(null)}<div class="row"><button class="mini" id="i-group">${L("그룹으로 묶기")}</button><button class="mini" id="i-join">${L("하나로 합치기")}</button></div><div class="row"><button class="mini danger-text" id="i-del">${L("삭제")}</button><button class="mini danger-text" id="i-rdel">${L("삭제 후 당기기")}</button></div>`;
     wireSpeeds(ids); el.querySelector("#i-group").onclick = commands.group; el.querySelector("#i-join").onclick = commands.join; el.querySelector("#i-del").onclick = () => deleteSelection(false); el.querySelector("#i-rdel").onclick = () => deleteSelection(true);
   } else {
-    const presets = [["1920×1080 (가로 FHD)", 1920, 1080], ["3840×2160 (가로 4K)", 3840, 2160], ["1280×720 (가로 HD)", 1280, 720], ["1080×1920 (세로 쇼츠/릴스)", 1080, 1920], ["1080×1080 (정사각형)", 1080, 1080], ["1080×1350 (4:5 피드)", 1080, 1350]];
+    const presets = [
+      ["1920×1080 (가로 FHD)", 1920, 1080, "16:9"],
+      ["3840×2160 (가로 4K)", 3840, 2160, "16:9"],
+      ["1280×720 (가로 HD)", 1280, 720, "16:9"],
+      ["1080×1920 (세로 쇼츠/릴스)", 1080, 1920, "9:16"],
+      ["1080×1080 (정사각형)", 1080, 1080, "1:1"],
+      ["1080×1350 (4:5 피드)", 1080, 1350, "4:5"],
+    ];
+    const ratios = presets.filter((preset, index) => presets.findIndex(other => other[3] === preset[3]) === index);
     const cur = `${p.canvasWidth}x${p.canvasHeight}`;
     const has = presets.some(([, w, h]) => `${w}x${h}` === cur);
     const clipsN = U.clips().length;
     el.innerHTML = `<div class="project-controls">
-      <p class="hint">${L("클립을 선택하면 글꼴·효과·배치를 바꿀 수 있습니다.")}</p>
-      <h3>${L("화면 크기")}</h3><select id="i-canvas" style="width:100%">${has ? "" : `<option value="${cur}">${p.canvasWidth}×${p.canvasHeight} (${L("원본")})</option>`}
+      <h3 id="aspect-label">${L("화면 비율")}</h3>
+      <div class="aspect-options" role="group" aria-labelledby="aspect-label">
+        ${ratios.map(([title, w, h, ratio]) => {
+          const selected = Math.abs(p.canvasWidth / p.canvasHeight - w / h) < 0.001;
+          const scale = 24 / Math.max(w, h);
+          return `<button data-aspect="${ratio}" data-size="${w}x${h}" title="${L(title)}" aria-pressed="${selected}">
+            <span style="width:${w * scale}px;height:${h * scale}px" aria-hidden="true"></span>${ratio}
+          </button>`;
+        }).join("")}
+      </div>
+      <select id="i-canvas" aria-label="${L("화면 크기")}">${has ? "" : `<option value="${cur}">${p.canvasWidth}×${p.canvasHeight} (${L("원본")})</option>`}
         ${presets.map(([t, w, h]) => `<option value="${w}x${h}">${L(t)}</option>`).join("")}</select>
-      <h3>${L("프레임 레이트")}</h3><div class="seg small">${[24, 25, 30, 50, 60].map((f) => `<button data-fps="${f}" class="${Math.round(p.fps) === f ? "on" : ""}">${f}</button>`).join("")}</div>
-      <div class="row"><label>${L("배경색")}</label><input type="color" id="i-bg" value="${hexColor(p.background)}"/></div>
-      <hr/><h3>${L("요약")}</h3>
-      <div class="hint">${L("전체 길이: {}", U.fmt(U.duration()))}<br>${L("클립: {}개 · 자막: {}개", clipsN, p.captions.length)}<br>${L("대본 단어: {}개", S.words.length)}</div>
+      ${!clipsN && !p.assets.some(a => a.kind === "video") ? `<div class="hint canvas-hint">${L("첫 영상을 가져오면 화면 크기가 원본에 맞춰집니다.")}</div>` : ""}
+      <h3 id="fps-label">${L("프레임 레이트")} <span class="hint">fps</span></h3>
+      <div class="inspector-segment" role="group" aria-labelledby="fps-label">${[24, 25, 30, 50, 60].map((f) => `<button data-fps="${f}" aria-pressed="${Math.round(p.fps) === f}" class="${Math.round(p.fps) === f ? "on" : ""}">${f}</button>`).join("")}</div>
+      <label class="project-bg">${L("배경색")}<span>${hexColor(p.background).toUpperCase()}</span><input type="color" id="i-bg" value="${hexColor(p.background)}"/></label>
+      ${clipsN || p.captions.length ? `<hr/><h3>${L("요약")}</h3>
+        <div class="hint">${L("전체 길이: {}", U.fmt(U.duration()))}<br>${L("클립: {}개 · 자막: {}개", clipsN, p.captions.length)}<br>${L("대본 단어: {}개", S.words.length)}</div>
+        <p class="hint">${L("클립을 선택하면 글꼴·효과·배치를 바꿀 수 있습니다.")}</p>` : ""}
       <hr/><h3>${L("빠른 작업")}</h3>
-      <div class="quick"><button id="q-text">🔤 ${L("텍스트(제목) 추가")}</button><button id="q-cap">💬 ${L("자막 추가")}</button>
-      <button id="q-png">📷 ${L("현재 장면 PNG 저장")}</button><button id="q-keys">⌨ ${L("단축키 보기")}</button></div></div>`;
+      <div class="quick">
+        <button id="q-text" title="T">${iconSVG("type")}${L("텍스트 추가")}</button>
+        <button id="q-cap" title="C">${iconSVG("caption")}${L("자막 추가")}</button>
+        <button id="q-png" title="${L("현재 장면 PNG 저장")}" ${U.duration() ? "" : "disabled"}>${iconSVG("photo")}${L("장면 저장")}</button>
+        <button id="q-keys" title="Ctrl+/">${iconSVG("keys")}${L("단축키")}</button>
+      </div></div>`;
     el.querySelector("#i-canvas").value = cur;
-    el.querySelector("#i-canvas").onchange = (e) => {
-      const [w, h] = e.target.value.split("x").map(Number);
+    const applyCanvas = (size) => {
+      const [w, h] = size.split("x").map(Number);
       run("update_project", { props: { canvasWidth: w, canvasHeight: h } });
     };
+    el.querySelector("#i-canvas").onchange = (e) => applyCanvas(e.target.value);
+    el.querySelectorAll('[data-aspect][aria-pressed="false"]').forEach(b => { b.onclick = () => applyCanvas(b.dataset.size); });
     el.querySelectorAll("[data-fps]").forEach((b) => (b.onclick = () => run("update_project", { props: { fps: +b.dataset.fps } })));
     el.querySelector("#i-bg").onchange = (e) => {
       const v = e.target.value;
@@ -533,7 +598,6 @@ async function openProject(path) {
     path = await tauri.dialog.open({ filters: [{ name: "EasyCut", extensions: ["easycut"] }] });
     if (!path) return;
   }
-  S.sel.clear();
   if (await run("open_project", { path })) buildMenu();
 }
 
@@ -578,6 +642,8 @@ const EXPORT_FORMATS = [["mp4", "MP4 (H.264)", "mp4"], ["hevc", "MP4 (HEVC, 용�
 
 async function exportDialog() {
   if (U.duration() <= 0) return toast(L("타임라인이 비어 있습니다."));
+  // The Windows exporter measures the track length, while playback includes captions.
+  if (!U.clips().length) return toast(L("영상으로 내보내려면 클립을 추가하세요. 자막만 저장하려면 SRT 내보내기를 사용하세요."));
   const box = $("#modal-box");
   const pref = (k, d) => { try { const v = localStorage.getItem("export." + k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } };
   const setPref = (k, v) => { try { localStorage.setItem("export." + k, JSON.stringify(v)); } catch (_) {} };
@@ -671,7 +737,11 @@ function confirmModal(title, text, okLabel) {
 }
 
 export function switchTab(name) {
-  document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
+  document.querySelectorAll(".tabs button").forEach((b) => {
+    const active = b.dataset.tab === name;
+    b.classList.toggle("on", active);
+    b.setAttribute("aria-pressed", active);
+  });
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === "tab-" + name));
   if (name === "ai") setTimeout(focusAI, 0);
 }
@@ -692,24 +762,28 @@ export function rangeInfo() {
   const el = $("#range-info");
   if (!el) return;
   const r = U.markRange();
-  const key = r ? `${r[0]}-${r[1]}` : S.markIn != null ? `in${S.markIn}` : "";
+  const key = `${S.markIn}-${S.markOut}`;
   if (key === lastRange) return;
   lastRange = key;
+  if (S.markIn == null && S.markOut == null) { el.replaceChildren(); return; }
   if (r) {
     el.innerHTML = `<span class="rng">${U.fmt(r[0])} – ${U.fmt(r[1])} (${(r[1] - r[0]).toFixed(1)}s)</span>
-      <button class="mini danger-text" id="rng-cut">✂ ${L("구간 잘라내기")}</button><button class="mini" id="rng-clear" title="X">✕</button>`;
+      <button class="mini danger-text" id="rng-cut">✂ ${L("구간 잘라내기")}</button>`;
     el.querySelector("#rng-cut").onclick = () => deleteSelection(true);
-    el.querySelector("#rng-clear").onclick = commands.clearMarks;
   } else if (S.markIn != null) {
     el.innerHTML = `<span class="hint">${L("시작 {} · O로 끝 지점", U.fmt(S.markIn))}</span>`;
   } else {
-    el.innerHTML = "";
+    el.innerHTML = `<span class="hint">${L("끝 {} · I로 시작 지점", U.fmt(S.markOut))}</span>`;
   }
+  el.insertAdjacentHTML("beforeend", `<button class="mini" id="rng-clear" aria-label="${L("구간 해제")}" title="X">✕</button>`);
+  el.querySelector("#rng-clear").onclick = commands.clearMarks;
 }
 
 function syncToggles() {
   $("#snap-btn")?.classList.toggle("on", S.snapping);
   $("#follow-btn")?.classList.toggle("on", S.follow);
+  $("#snap-btn")?.setAttribute("aria-pressed", S.snapping);
+  $("#follow-btn")?.setAttribute("aria-pressed", S.follow);
 }
 
 function setTrackH(h) {
@@ -751,15 +825,17 @@ function applySelect(v) {
 const selIds = () => [...S.sel];
 
 function setMark(which) {
+  if (!U.duration()) return;
   S.sel.clear();
+  S.selCap = null;
   if (which === "in") { S.markIn = S.time; if (S.markOut != null && S.markOut < S.time) S.markOut = null; toast(L("시작 지점 (I) {}", U.fmt(S.time))); }
   else { S.markOut = S.time; if (S.markIn != null && S.markIn > S.time) S.markIn = null; toast(L("끝 지점 (O) {}", U.fmt(S.time))); }
-  timeline.drawSoon();
-  reportUi();
+  window.dispatchEvent(new Event("selection"));
 }
 
 const commands = {
   import: importPanel,
+  showMedia: () => { switchTab("media"); $("#tab-media .asset .add")?.focus(); },
   generation: openGeneration,
   newProject: () => newProject(),
   open: () => openProject(),
@@ -772,7 +848,7 @@ const commands = {
   redo: () => run("redo"),
   split,
   deleteSel: () => deleteSelection(false),
-  deselect: () => { S.sel.clear(); S.markIn = S.markOut = null; S.selWords.clear(); render(); reportUi(); },
+  deselect: () => { S.sel.clear(); S.selCap = S.markIn = S.markOut = null; S.selWords.clear(); render(); reportUi(); },
   markIn: () => setMark("in"),
   markOut: () => setMark("out"),
   clearMarks: () => { S.markIn = S.markOut = null; timeline.drawSoon(); reportUi(); },
@@ -861,8 +937,14 @@ const commands = {
 
 function onKey(e) {
   if (document.querySelector("#font-browser[open]")) return;
+  if (!$("#modal").classList.contains("hidden")) {
+    if (e.code === "Escape") $("#sc-close")?.click();
+    return;
+  }
   const tag = e.target.tagName;
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  if (tag === "INPUT" && e.target.type === "range") {
+    if (e.code.startsWith("Arrow") || ["Home", "End", "PageUp", "PageDown"].includes(e.code)) return;
+  } else if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
   if ((tag === "BUTTON" || tag === "SUMMARY") && ["Space", "Enter", "NumpadEnter"].includes(e.code)) return;
   if (e.code === "Escape") {
     const menus = document.querySelectorAll(".toolbar-more[open],.transport-settings[open]");
@@ -934,7 +1016,6 @@ function onKey(e) {
 
 async function newProject() {
   if (!(await confirmDiscard())) return;
-  S.sel.clear();
   run("new_project");
 }
 
@@ -966,7 +1047,12 @@ async function init() {
   $("#vol-ic").textContent = S.volume === 0 ? "🔇" : "🔊";
   $("#zoom").oninput = (e) => timeline.setZoom(Math.pow(10, +e.target.value));
   window.addEventListener("keydown", onKey);
-  window.addEventListener("selection", () => { renderInspector(); timeline.drawSoon(); player?.refresh(); reportUi(); });
+  window.addEventListener("selection", () => {
+    if (S.sel.size) S.selCap = null;
+    if (S.sel.size || S.selCap) S.markIn = S.markOut = null;
+    document.querySelectorAll(".caplist .c").forEach(row => row.classList.toggle("sel", row.dataset.id === S.selCap));
+    renderInspector(); timeline.drawSoon(); player?.refresh(); reportUi();
+  });
   await listen("job", (e) => jobUpdate(e.payload));
   await listen("project", (e) => setState(e.payload));
   await listen("toast", (e) => toast(L(e.payload.text)));

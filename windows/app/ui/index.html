@@ -7,20 +7,38 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+  <svg class="editor-symbols" aria-hidden="true" width="0" height="0">
+    <defs>
+      <g id="film"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16M16 4v16M3 9h5m8 0h5M3 15h5m8 0h5"/></g>
+      <g id="lines"><path d="M4 6h16M4 12h11M4 18h14"/></g>
+      <g id="caption"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M6 11h5m4 0h3M6 15h2m4 0h6"/></g>
+      <g id="stars"><path d="M10 5c1 6 2 7 8 8-6 1-7 2-8 8-1-6-2-7-8-8 6-1 7-2 8-8Zm9-3v6m-3-3h6"/></g>
+      <g id="insert"><path d="M12 5v14M5 12h14"/></g>
+      <g id="folder"><path d="M3 7V5a1 1 0 0 1 1-1h5l3 3h8a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM3 10h18"/></g>
+      <g id="link-icon"><path d="M9 15l6-6m-4 8-2 2a4 4 0 1 1-6-6l5-5a4 4 0 0 1 5-1m0 0 2-2a4 4 0 0 1 6 6l-5 5a4 4 0 0 1-5 1"/></g>
+      <g id="photo"><rect x="2" y="4" width="20" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m3 18 5-4 3 2 5-6 6 6"/></g>
+      <g id="sound"><path d="M3 10v4m4-8v12m5-16v20m5-15v10m4-7v4"/></g>
+      <g id="type"><path d="M5 8V5h14v3m-7-3v14m-4 0h8"/></g>
+      <g id="tune"><path d="M4 7h10m5 0h1M4 17h1m5 0h10"/><circle cx="16.5" cy="7" r="2.5"/><circle cx="7.5" cy="17" r="2.5"/></g>
+      <g id="keys"><rect x="1" y="5" width="22" height="14" rx="2"/><path d="M5 9h.1M9.5 9h.1M14 9h.1M18.5 9h.1M5 12h.1M9.5 12h.1M14 12h.1M18.5 12h.1M8 15h8"/></g>
+      <g id="cut"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="m8 8 12 12M8 16 20 4"/></g>
+      <g id="bin"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15m-9 4v7m4-7v7"/></g>
+    </defs>
+  </svg>
   <header id="toolbar">
     <div class="group toolbar-edit">
       <span class="app-wordmark">EasyCut</span>
-      <button data-cmd="import" class="primary"><span aria-hidden="true">＋</span> <span data-i18n="import">가져오기</span></button>
-      <button data-cmd="text"><span class="toolbar-symbol" aria-hidden="true">Aa</span> <span data-l="텍스트">텍스트</span></button>
-      <button data-cmd="addCaption"><span aria-hidden="true">▤</span> <span data-l="자막">자막</span></button>
-      <button data-cmd="generation" id="video-create"><span aria-hidden="true">▣</span> <span data-l="영상 만들기">영상 만들기</span></button>
+      <button data-cmd="import" title="Ctrl+I"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#insert"/></svg><span data-i18n="import">가져오기</span></button>
+      <button data-cmd="text" title="T"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#type"/></svg><span data-l="텍스트">텍스트</span></button>
+      <button data-cmd="addCaption" title="C"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#caption"/></svg><span data-l="자막">자막</span></button>
+      <button data-cmd="generation" id="video-create"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#film"/></svg><span data-l="영상 만들기">영상 만들기</span></button>
       <button data-cmd="studio"><span aria-hidden="true">◉</span> <span data-l="방송 스튜디오">방송 스튜디오</span></button>
       <button data-cmd="record" id="rec-btn" title="Ctrl+Alt+R"><span class="record-dot" aria-hidden="true"></span> <span data-l="녹화">녹화</span></button>
     </div>
     <span id="title" class="title"></span>
     <div class="group toolbar-project">
       <div class="history-controls"><button data-cmd="undo" data-i18n-title="undo" title="실행 취소 (Ctrl+Z)" aria-label="실행 취소">↶</button><button data-cmd="redo" data-i18n-title="redo" title="다시 실행 (Ctrl+Y)" aria-label="다시 실행">↷</button></div>
-      <button data-cmd="ai" title="Ctrl+4"><span aria-hidden="true">✧</span> <span data-l="AI 편집">AI 편집</span></button>
+      <button data-cmd="ai" title="Ctrl+4"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#stars"/></svg><span data-l="AI 편집">AI 편집</span></button>
       <button data-cmd="save" data-i18n="save">저장</button>
       <details class="toolbar-more"><summary data-l="더 보기">더 보기</summary><div class="toolbar-dropdown">
         <button data-cmd="newProject" data-l="새 프로젝트">새 프로젝트</button><button data-cmd="open" data-l="프로젝트 열기…">프로젝트 열기…</button><button data-cmd="saveAs" data-l="다른 이름으로 저장…">다른 이름으로 저장…</button>
@@ -34,10 +52,10 @@
   <main id="main">
     <section id="left" class="panel">
       <nav class="tabs">
-        <button data-tab="media" class="on" data-i18n="media">미디어</button>
-        <button data-tab="transcript" data-i18n="transcript">대본</button>
-        <button data-tab="captions" data-i18n="captionsTab">자막</button>
-        <button data-tab="ai">AI</button>
+        <button data-tab="media" class="on" aria-pressed="true" title="Ctrl+1"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#film"/></svg><span data-i18n="media">미디어</span></button>
+        <button data-tab="transcript" aria-pressed="false" title="Ctrl+2"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lines"/></svg><span data-i18n="transcript">대본</span></button>
+        <button data-tab="captions" aria-pressed="false" title="Ctrl+3"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#caption"/></svg><span data-i18n="captionsTab">자막</span></button>
+        <button data-tab="ai" aria-pressed="false" title="Ctrl+4"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#stars"/></svg>AI</button>
       </nav>
       <div id="tab-media" class="tab on"></div>
       <div id="tab-transcript" class="tab"></div>
@@ -54,12 +72,32 @@
           <img id="still" alt="" />
           <div id="overlay"></div>
         </div>
-        <div id="empty-hint"><div class="empty-stage-icon" aria-hidden="true">▧</div><h2 data-l="첫 장면을 추가하세요">첫 장면을 추가하세요</h2><p class="hint" data-l="영상·사진·오디오를 끌어 놓으세요">영상·사진·오디오를 끌어 놓으세요</p><button data-cmd="import" class="primary" data-l="파일 가져오기">파일 가져오기</button></div>
+        <div id="empty-hint">
+          <svg class="empty-stage-icon" viewBox="0 0 160 68" aria-hidden="true">
+            <g transform="translate(36 37) rotate(-13)">
+              <rect x="-28" y="-23" width="56" height="46" rx="10" fill="#215857" stroke="#4daba6"/>
+              <use class="icon" href="#photo" x="-12" y="-12"/>
+            </g>
+            <g transform="translate(124 37) rotate(13)">
+              <rect x="-28" y="-23" width="56" height="46" rx="10" fill="#52376b" stroke="#9c75ba"/>
+              <use class="icon" href="#sound" x="-12" y="-12"/>
+            </g>
+            <rect x="52" y="7" width="56" height="46" rx="10" fill="#2a5686" stroke="#70b9ff"/>
+            <path d="M75 21v18l14-9z" fill="currentColor" stroke="currentColor" stroke-linejoin="round" stroke-width="2"/>
+          </svg>
+          <h2 data-l="첫 장면을 추가하세요">첫 장면을 추가하세요</h2>
+          <p class="hint" data-l="영상·사진·오디오를 끌어 놓으세요">영상·사진·오디오를 끌어 놓으세요</p>
+          <div class="start-actions">
+            <button data-cmd="showMedia" title="Ctrl+1" class="primary" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#film"/></svg><span data-l="미디어 보관함">미디어 보관함</span></button>
+            <button data-cmd="import" title="Ctrl+I" class="primary"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#insert"/></svg><span data-l="미디어 가져오기">미디어 가져오기</span></button>
+            <button data-cmd="open" title="Ctrl+O"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#folder"/></svg><span data-l="프로젝트 열기">프로젝트 열기</span></button>
+          </div>
+        </div>
         <div id="speed-badge"></div>
       </div>
       <div id="scrub">
         <span id="clock">00:00.00</span>
-        <input id="scrub-bar" type="range" min="0" max="1" step="0.001" value="0" />
+        <input id="scrub-bar" aria-label="재생 위치" type="range" min="0" max="1" step="0.001" value="0" />
         <span id="dur">00:00.00</span>
       </div>
       <div id="transport">
@@ -82,18 +120,20 @@
 
   <section id="timeline-wrap">
     <div id="tl-toolbar">
-      <span class="timeline-label" data-l="타임라인">타임라인</span><button data-cmd="split" title="S / Ctrl+T">✂ <span data-l="분할">분할</span></button><button data-cmd="delete" data-l="삭제">삭제</button>
+      <span class="timeline-label" data-l="타임라인">타임라인</span>
+      <button data-cmd="split" title="S / Ctrl+T"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#cut"/></svg><span data-l="분할">분할</span></button>
+      <button data-cmd="delete" title="Ctrl+Delete"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#bin"/></svg><span data-l="삭제">삭제</span></button>
       <button data-cmd="markIn" title="I"><span data-l="시작">시작</span> [</button>
       <button data-cmd="markOut" title="O"><span data-l="끝">끝</span> ]</button>
       <span id="range-info"></span>
       <span class="spacer"></span>
       <button id="snap-btn" data-cmd="toggleSnap" title="N" data-l="스냅">스냅</button>
       <button id="follow-btn" data-cmd="toggleFollow" data-l-title="재생헤드 따라가기" data-l="따라가기">따라가기</button>
-      <button data-cmd="trackSmaller" data-l-title="트랙 높이 줄이기">⇕−</button>
-      <button data-cmd="trackBigger" data-l-title="트랙 높이 늘리기">⇕+</button>
-      <button data-cmd="zoomOut" title="Ctrl+-">−</button>
-      <input id="zoom" type="range" min="-0.7" max="2.9" step="0.01" value="1.6" />
-      <button data-cmd="zoomIn" title="Ctrl+=">＋</button>
+      <button data-cmd="trackSmaller" data-l-title="트랙 높이 줄이기" aria-label="트랙 높이 줄이기">⇕−</button>
+      <button data-cmd="trackBigger" data-l-title="트랙 높이 늘리기" aria-label="트랙 높이 늘리기">⇕+</button>
+      <button data-cmd="zoomOut" title="Ctrl+-" aria-label="축소">−</button>
+      <input id="zoom" aria-label="확대·축소" type="range" min="-0.7" max="2.9" step="0.01" value="1.6" />
+      <button data-cmd="zoomIn" title="Ctrl+=" aria-label="확대">＋</button>
       <button data-cmd="fit" data-i18n="fit">전체</button>
     </div>
     <div id="tl-scroll"><canvas id="timeline"></canvas></div>

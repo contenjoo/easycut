@@ -35,13 +35,23 @@ const fixtureFonts = [
   { family: 'Arial', fontName: 'Arial', displayName: 'Arial' },
 ];
 
-function installFixtureBackend({ project: initial, fonts, failFonts }) {
+function installFixtureBackend({ project: initial, fonts, failFonts, lang = 'ko' }) {
   const copy = (v) => JSON.parse(JSON.stringify(v));
   let project = copy(initial), undo = [], redo = [], fontFailure = failFonts;
   const calls = [], listeners = new Map();
   const agents = { claude: { state: 'ready' }, codex: { state: 'ready' }, hasKey: false, hasGeminiKey: false, claudeInstalled: true, codexInstalled: true };
   const state = () => ({ project: copy(project), words: [], missing: [], path: null, dirty: undo.length > 0, canUndo: undo.length > 0, canRedo: redo.length > 0 });
-  const edit = (f) => { undo.push(copy(project)); redo = []; f(); return state(); };
+  // The Windows backend both emits a project event and replies with a snapshot.
+  const changed = () => {
+    const payload = state();
+    for (const fn of listeners.get('project') || []) fn({ payload: copy(payload) });
+    return payload;
+  };
+  const edit = (f) => { undo.push(copy(project)); redo = []; f(); return changed(); };
+  const placeImage = (time) => {
+    const track = project.tracks[time == null ? 1 : 0];
+    track.clips.push({ ...copy(initial.tracks[0].clips[0]), id: 'placed-' + calls.length, start: time ?? 0, sourceOut: 5 });
+  };
   window.__studioMock = { calls, snapshot: state, setFontFailure: (value) => { fontFailure = value; } };
   window.__TAURI__ = {
     core: {
@@ -50,6 +60,35 @@ function installFixtureBackend({ project: initial, fonts, failFonts }) {
         calls.push({ command, args: copy(args) });
         switch (command) {
           case 'get_state': return state();
+          case 'new_project':
+            project = copy(initial); project.assets = []; project.captions = [];
+            project.tracks.forEach(t => { t.clips = []; }); undo = []; redo = [];
+            return changed();
+          case 'open_project':
+            project = copy(initial); undo = []; redo = [];
+            return changed();
+          case 'import_files': return edit(() => {
+            if (!project.assets.length) {
+              project.assets = copy(initial.assets);
+              if (!project.tracks.some(t => t.clips.length)) placeImage(null);
+            }
+          });
+          case 'add_to_timeline': return edit(() => placeImage(args.time));
+          case 'ripple_delete_range': return edit(() => {
+            // The tested fixture is a single still image spanning the entire selection.
+            const clip = project.tracks[1].clips[0];
+            if (!clip || args.start < 0 || args.end > clip.sourceOut || args.end <= args.start) throw new Error('Invalid fixture cut range');
+            clip.sourceOut -= args.end - args.start;
+          });
+          case 'delete_clips': return edit(() => project.tracks.forEach(t => { t.clips = t.clips.filter(c => !args.ids.includes(c.id)); }));
+          case 'update_track': return edit(() => Object.assign(project.tracks[args.index], { hidden: args.hidden, muted: args.muted }));
+          case 'add_caption': {
+            const id = 'added-caption-' + calls.length;
+            const result = edit(() => project.captions.push({ id, start: args.time, end: args.time + 3, text: '새 자막' }));
+            return { ...result, caption: id };
+          }
+          case 'delete_captions': return edit(() => { project.captions = project.captions.filter(c => !args.ids.includes(c.id)); });
+          case 'ytdlp_status': return { installed: false };
           case 'update_clip': return edit(() => {
             const clip = project.tracks.flatMap((t) => t.clips).find((c) => c.id === args.id);
             if (!clip) throw new Error('Missing fixture clip');
@@ -84,9 +123,13 @@ function installFixtureBackend({ project: initial, fonts, failFonts }) {
       },
     },
     event: { listen: async (name, fn) => { if (!listeners.has(name)) listeners.set(name, []); listeners.get(name).push(fn); return () => {}; } },
-    dialog: { open: async () => null, save: async () => null },
+    dialog: { open: async (options) => {
+      calls.push({ command: 'dialog:open', args: copy(options) });
+      return options.multiple ? ['/__fixture__/scene.svg'] : '/__fixture__/sample.easycut';
+    }, save: async () => null },
   };
-  localStorage.setItem('uiLang', 'ko');
+  Object.defineProperty(navigator, 'clipboard', { value: { readText: async () => '' } });
+  localStorage.setItem('uiLang', lang);
   localStorage.removeItem('pane.left-w'); localStorage.removeItem('pane.right-w'); localStorage.removeItem('pane.tl-h');
 }
 
@@ -145,9 +188,9 @@ async function visibleWithin(page, selector, parent = '#right') {
     else if (process.platform === 'darwin') launch.executablePath = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
     else if (process.platform === 'win32') launch.channel = 'msedge';
     browser = await playwright.chromium.launch(launch);
-    const newFixturePage = async (failFonts = false) => {
+    const newFixturePage = async (failFonts = false, lang = 'ko') => {
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR' });
-      await context.addInitScript(installFixtureBackend, { project: fixtureProject, fonts: fixtureFonts, failFonts });
+      await context.addInitScript(installFixtureBackend, { project: fixtureProject, fonts: fixtureFonts, failFonts, lang });
       await context.route('**/*', (route) => {
         if (new URL(route.request().url()).origin === origin) return route.continue();
         externalRequests.push(route.request().url()); return route.abort();
@@ -161,6 +204,142 @@ async function visibleWithin(page, selector, parent = '#right') {
     };
     const { page } = await newFixturePage();
     const saveScreenshot = async (name) => { const file = path.join(evidence, name); await page.screenshot({ path: file }); manifest.screenshots.push(file); };
+
+    const flow = await newFixturePage();
+    const editor = flow.page;
+    editor.setDefaultTimeout(3000);
+    await editor.setViewportSize({ width: 1100, height: 680 });
+    const click = selector => editor.locator(selector).click();
+    const key = code => editor.keyboard.press(code);
+    const cmd = name => click(`[data-cmd="${name}"]:visible`);
+    const tl = (x, y) => editor.locator('#timeline').click({ position: { x, y } });
+    const calls = command => editor.evaluate(name => window.__studioMock.calls.filter(c => c.command === name), command);
+    await key('Control+n');
+    await click('#stage [data-cmd="open"]');
+    assert.equal((await calls('open_project')).at(-1).args.path, '/__fixture__/sample.easycut');
+    assert.equal(await editor.locator('#empty-hint').isVisible(), false);
+    await key('Control+n');
+    await click('#m-link');
+    await click('#lk-cancel');
+    await click('#stage [data-cmd="import"]');
+    assert.deepEqual((await calls('import_files')).at(-1).args.paths, ['/__fixture__/scene.svg']);
+    await click('#m-import');
+    await key('Control+i');
+    assert.equal((await calls('import_files')).length, 3);
+    await editor.locator('#canvas img').waitFor();
+    await cmd('trackSmaller');
+    await tl(62, 110);
+    assert.equal((await snapshot(editor)).project.tracks[1].muted, true);
+    await cmd('trackBigger');
+    await tl(42, 143);
+    assert.equal((await snapshot(editor)).project.tracks[1].hidden, true);
+    await tl(42, 143);
+    await tl(152, 125);
+    assert.equal(await editor.locator('#inspector h2').innerText(), fixtureProject.assets[0].name);
+    await cmd('addCaption');
+    assert.equal(await editor.locator('#ci-text').count(), 1, 'adding a caption replaces the clip selection');
+    await editor.locator('#c-cut').uncheck();
+    await key('Escape');
+    await key('Delete');
+    assert.equal((await snapshot(editor)).project.captions.length, 1, 'Escape clears caption selection');
+    await tl(140, 36);
+    await cmd('delete');
+    assert.equal((await snapshot(editor)).project.captions.length, 0);
+    assert.equal((await calls('delete_captions')).at(-1).args.withVideo, false);
+    assert.equal((await snapshot(editor)).project.tracks[1].clips.length, 1);
+    await cmd('play');
+    await editor.waitForFunction(() => document.querySelector('#clock').textContent !== '00:00.00');
+    await cmd('play');
+    await cmd('markIn'); await key('ArrowRight'); await cmd('markOut');
+    await editor.locator('#rng-cut').waitFor();
+    await click('#rng-clear');
+    await editor.locator('#rng-clear').waitFor({ state: 'detached' });
+    await cmd('markOut');
+    await editor.locator('#rng-clear').waitFor();
+    assert.equal(await editor.locator('#rng-cut').count(), 0);
+    await key('x');
+    await editor.locator('#rng-clear').waitFor({ state: 'detached' });
+    await editor.locator('#scrub-bar').focus();
+    await key('i'); await cmd('nextFrame'); await key('o');
+    await click('#rng-cut');
+    const cut = (await calls('ripple_delete_range')).at(-1).args;
+    assert(Math.abs(cut.end - cut.start - 1 / 30) < 0.00001);
+    await cmd('zoomIn');
+    const zoomedScroll = await editor.locator('#tl-scroll').evaluate(el => el.scrollLeft);
+    assert(Math.abs(zoomedScroll - cut.end * 20) <= 1, 'zoom retains the playhead position');
+    await cmd('zoomOut');
+    await tl(152, 125);
+    await key('Control+/');
+    await key('Delete');
+    assert.equal((await calls('delete_clips')).length, 0, 'shortcut palette shields selected clip');
+    await click('#sc-close');
+    await key('Delete');
+    assert.equal(await editor.locator('#clock').innerText(), '00:00.00');
+    await click('[data-cmd="showMedia"]');
+    await click('.asset .add');
+    assert.equal((await snapshot(editor)).project.tracks[1].clips.length, 1);
+    await tl(152, 125); await cmd('delete');
+    await editor.locator('.asset .thumb').dblclick();
+    assert.equal((await snapshot(editor)).project.tracks[0].clips.length, 1);
+    await tl(152, 182); await cmd('delete');
+    await key('Control+n'); await click('#modal .btns button:nth-child(2)');
+    await key('c');
+    await cmd('export');
+    assert.equal((await calls('export_size')).length, 0, 'caption-only projects cannot be rendered by the Windows video exporter');
+    assert.match(await editor.locator('#toast').innerText(), /SRT/);
+    await key('Control+o');
+    assert.equal(await editor.locator('#modal:not(.hidden)').count(), 1, 'caption-only projects require save confirmation');
+    await click('#modal .btns button:first-child');
+    await flow.context.close();
+    manifest.checks.push('open, import, track controls, captions, range, playback, deletion, keyboard and unsaved changes');
+
+    await page.locator('#i-canvas').selectOption('3840x2160');
+    await page.locator('[data-aspect="16:9"]').click();
+    assert.equal(await page.locator('#i-canvas').inputValue(), '3840x2160', 're-selecting the current ratio keeps the 4K canvas');
+    for (const [aspect, size] of [['9:16', '1080x1920'], ['1:1', '1080x1080'], ['4:5', '1080x1350'], ['16:9', '1920x1080']]) {
+      await page.locator(`[data-aspect="${aspect}"]`).click();
+      assert.equal(await page.locator('#i-canvas').inputValue(), size);
+      assert.equal(await page.locator('[data-aspect][aria-pressed="true"]').count(), 1);
+    }
+    await page.locator('#i-canvas').selectOption('1280x720');
+    manifest.checks.push('four aspect ratio shortcuts and preservation of selected 4K resolution');
+
+    for (const [lang, width, height] of [['ko', 1440, 900], ['en', 1100, 680]]) {
+      const editor = lang === 'ko' ? page : (await newFixturePage(false, lang)).page;
+      await editor.setViewportSize({ width, height });
+      const showProject = (mode) => editor.evaluate(async (mode) => {
+        const { setState } = await import('/app.js');
+        const state = window.__studioMock.snapshot();
+        if (mode !== 'normal') state.project.tracks.forEach((track) => { track.clips = []; });
+        if (mode === 'empty' || mode === 'library') state.project.captions = [];
+        if (mode === 'empty') state.project.assets = [];
+        setState(state);
+      }, mode);
+      await showProject('empty');
+      await visibleWithin(editor, '[data-cmd="import"]', '#stage');
+      await visibleWithin(editor, '[data-cmd="open"]', '#stage');
+      assert.equal(await editor.locator('#stage .primary:visible').innerText(), lang === 'ko' ? '미디어 가져오기' : 'Import media');
+      assert(await editor.locator('#stage .start-actions').evaluate((actions) => {
+        const a = actions.getBoundingClientRect(), s = actions.closest('#stage').getBoundingClientRect();
+        return Math.abs((a.left + a.right) - (s.left + s.right)) <= 2;
+      }), 'empty-state actions are centered over the preview');
+      const file = path.join(evidence, `editor-empty-${lang}.png`);
+      await editor.screenshot({ path: file }); manifest.screenshots.push(file);
+      await showProject('library');
+      await editor.locator('[data-tab="captions"]').click();
+      await editor.locator('[data-cmd="showMedia"]').click();
+      assert.equal(await editor.locator('#tab-media .add:focus').count(), 1);
+      await showProject('captions');
+      assert.equal(await editor.locator('#empty-hint').isVisible(), false, 'caption-only timelines still show their preview');
+      await showProject('normal');
+      await visibleWithin(editor, '[data-cmd="export"]', '#toolbar');
+      assert(await editor.locator('#tl-scroll').evaluate(el => el.clientHeight >= 24 + 26 + 3 * 54), 'all three default timeline tracks fit');
+      await editor.locator('.transport-settings summary').click();
+      await editor.locator('#vol').click({ trial: true, timeout: 2000 });
+      await editor.locator('.transport-settings summary').click();
+      if (editor !== page) await editor.context().close();
+      manifest.checks.push(`${lang} empty, library, caption-only and three-track layouts, reachable playback popover`);
+    }
 
     await selectFixtureClip(page, TEXT_ID);
     await page.locator('#inspector [data-testid="font-browser-button"]').waitFor();

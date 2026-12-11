@@ -319,7 +319,7 @@ async function offerRecovery(rec) {
 /// 저장 / 저장 안 함 / 취소. 계속해도 되면 true
 export async function confirmDiscard() {
   const S = api.S;
-  if (!S.dirty || !(S.project?.assets.length || S.project?.tracks.some((t) => t.clips.length))) return true;
+  if (!S.dirty) return true;
   const choice = await ask(L("저장하지 않은 변경 사항이 있습니다."), L("저장하지 않고 계속할까요?"),
     [{ label: L("취소"), value: "cancel" }, { label: L("저장 안 함"), value: "discard" }, { label: L("저장"), value: "save", primary: true }]);
   if (choice === "save") return await api.commands.save();

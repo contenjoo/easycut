@@ -1,6 +1,19 @@
 // 영어 문구표: 한국어 원문 → 영어. 맥 앱 LocTable.swift를 바탕으로, 윈도우에만 있는 문구를 더했다.
 // 새 한국어 문구를 L("…")로 쓰면 여기에 영어를 추가한다.
 window.EN = {
+  "미디어 가져오기": "Import media",
+  "끝 {} · I로 시작 지점": "End {} · press I to set the start",
+  "영상으로 내보내려면 클립을 추가하세요. 자막만 저장하려면 SRT 내보내기를 사용하세요.": "Add a clip to export a video. To save captions alone, use Export SRT.",
+  "미디어 보관함": "Media library",
+  "프로젝트 열기": "Open project",
+  "가져온 파일을 여기에 모읍니다. 첫 파일은 타임라인에도 바로 추가됩니다.": "Imported files appear here. The first file is also added to the timeline.",
+  "화면 비율": "Aspect ratio",
+  "프로젝트 설정": "Project settings",
+  "장면 저장": "Save frame",
+  "첫 영상을 가져오면 화면 크기가 원본에 맞춰집니다.": "The canvas matches the first video you import.",
+  "미디어를 타임라인에 추가하세요": "Add media to the timeline",
+  "보관함에서 파일을 두 번 클릭하세요.": "Double-click a file in the library.",
+  "재생 위치": "Playback position",
   "카메라 입력이 종료되었습니다.": "The camera input has ended.",
   "카메라 배경 효과를 사용하려면 Microsoft Edge WebView2를 업데이트해 주세요.": "Update Microsoft Edge WebView2 to use camera background effects.",
   "카메라 배경 처리가 종료되었습니다.": "Camera background processing ended.",

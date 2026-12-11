@@ -30,7 +30,13 @@ export async function deleteCaptions(ids, withVideo = X.S.capCutsVideo) {
 
 export async function addCaption(time = X.S.time) {
   const v = await X.run("add_caption", { time });
-  if (v?.caption) { X.S.selCap = v.caption; X.switchTab("captions"); X.render(); }
+  if (v?.caption) {
+    X.S.sel.clear();
+    X.S.markIn = X.S.markOut = null;
+    X.S.selCap = v.caption;
+    X.switchTab("captions");
+    X.render();
+  }
 }
 
 export async function generateCaptions(confirmFirst = true) {

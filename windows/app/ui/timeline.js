@@ -4,7 +4,10 @@ import { S, U, seek, run, toast, clipMenu, captionMenu, emptyMenu, switchTab, ra
 const HEADER = 110, RULER = 24, CAPH = 26, EDGE = 7;
 /// 트랙 높이 (맥처럼 조절 가능)
 const th = () => S.trackH || 54;
-const COLORS = { video: "#4a6fb5", audio: "#3f8f6a", image: "#9a6b3c", text: "#7b4fb3" };
+const COLORS = { video: "#245eab", audio: "#14755e", image: "#644fa9", text: "#a9551a" };
+const speaker = new Path2D("M2 6h3l4-3v10l-4-3H2ZM12 5Q15 8 12 11");
+const eye = new Path2D("M1 8Q8-2 15 8Q8 18 1 8ZM10 8a2 2 0 1 1-4 0a2 2 0 0 1 4 0");
+const strike = new Path2D("M2 2L14 14");
 
 export class Timeline {
   constructor(canvas, scroller) {
@@ -46,11 +49,11 @@ export class Timeline {
 
   setZoom(z, e) {
     const old = S.zoom;
+    // 재생헤드(또는 마우스) 위치를 유지
+    const screenX = e ? e.clientX - this.sc.getBoundingClientRect().left : this.x(S.time) - this.sc.scrollLeft;
+    const anchorT = e ? this.t(screenX + this.sc.scrollLeft) : S.time;
     S.zoom = Math.min(800, Math.max(0.2, z));
     document.querySelector("#zoom").value = Math.log10(S.zoom);
-    // 재생헤드(또는 마우스) 위치를 유지
-    const anchorT = e ? this.t(e.offsetX) : S.time;
-    const screenX = (e ? e.offsetX : this.x(S.time)) - this.sc.scrollLeft;
     this.refresh();
     this.sc.scrollLeft = Math.max(0, HEADER + anchorT * S.zoom - screenX);
     if (old !== S.zoom) this.drawSoon();
@@ -107,35 +110,36 @@ export class Timeline {
     this.cv.style.transform = shift ? `translateX(${shift}px)` : "";
     ctx.setTransform(dpr, 0, 0, dpr, -shift * dpr, 0);
     const x0 = sl, x1 = sl + W;
-    ctx.fillStyle = "#1e1f23";
+    ctx.fillStyle = "#13161d";
     ctx.fillRect(x0, 0, W, H);
 
     // 트랙 줄
     p.tracks.forEach((tr, ti) => {
       const y = this.rowY(ti);
-      ctx.fillStyle = ti % 2 ? "#212226" : "#1c1d21";
+      ctx.fillStyle = ti % 2 ? "#1b1f28" : "#1f242e";
       ctx.fillRect(x0, y, W, th());
-      ctx.fillStyle = "#2c2e33";
+      ctx.fillStyle = "#0c0f15";
       ctx.fillRect(x0, y + th() - 1, W, 1);
     });
-    ctx.fillStyle = "#26222e";
+    ctx.fillStyle = "#272235";
     ctx.fillRect(x0, RULER, W, CAPH);
+    this.ruler(x0, W);
 
     // 구간
     const r = U.markRange();
-    if (r || S.markIn != null) {
-      const a = r ? r[0] : S.markIn, b = r ? r[1] : S.markIn;
+    if (S.markIn != null || S.markOut != null) {
+      const a = r ? r[0] : S.markIn ?? S.markOut, b = r ? r[1] : a;
       ctx.fillStyle = "rgba(80,140,255,0.18)";
       ctx.fillRect(this.x(a), RULER, Math.max(2, (b - a) * S.zoom), H);
     }
 
     // 자막
-    ctx.font = "11px -apple-system, 'Segoe UI', 'Malgun Gothic', sans-serif";
+    ctx.font = "12px 'Segoe UI', 'Malgun Gothic', -apple-system, sans-serif";
     for (const c0 of p.captions) {
       const c = this.displayedCaption(c0);
       const cx = this.x(c.start), cw = Math.max(2, (c.end - c.start) * S.zoom);
       if (cx > x1 || cx + cw < x0) continue;
-      ctx.fillStyle = S.selCap === c.id ? "#a97be8" : "#8d5bd1";
+      ctx.fillStyle = S.selCap === c.id ? "#7f56b0" : "#694597";
       this.round(cx, RULER + 4, cw, CAPH - 8, 4);
       ctx.fill();
       if (S.selCap === c.id) {
@@ -179,7 +183,8 @@ export class Timeline {
         if (Math.abs(c.speed - 1) > 0.001) name = `⏩${c.speed}x  ` + name;
         if (a?.words) name = "💬 " + name;
         if (c.groupID) name = "🔗 " + name;
-        this.label(name, Math.max(cx + 5, Math.min(x0 + HEADER + 5, cx + cw - 60)), y + 12, cw - 10, "#fff");
+        const labelX = Math.max(cx + 5, x0 + HEADER + 5);
+        this.label(name, labelX, y + 12, cx + cw - labelX - 5, "#fff");
         // 그룹 표시: 아래쪽 청록 띠
         if (c.groupID) {
           ctx.fillStyle = "#2bb3a3";
@@ -190,7 +195,7 @@ export class Timeline {
           ctx.lineWidth = 2;
           this.round(cx + 1, y + 1, cw - 2, h - 2, 5);
           ctx.stroke();
-          ctx.fillStyle = "#ffd34d";
+          ctx.fillStyle = "#addcff";
           ctx.fillRect(cx, y + 12, 4, h - 24);
           ctx.fillRect(cx + cw - 4, y + 12, 4, h - 24);
         }
@@ -221,12 +226,11 @@ export class Timeline {
       ctx.strokeRect(Math.min(sx, cx), Math.min(sy, cy), Math.abs(cx - sx), Math.abs(cy - sy));
     }
 
-    this.ruler(x0, W);
     rangeInfo();
     this.headers(x0, st, H);
     // 재생헤드
     const px = this.x(S.time);
-    ctx.fillStyle = "#ff4d4d";
+    ctx.fillStyle = "#ff6464";
     ctx.fillRect(px - 0.5, 0, 2, H);
     ctx.beginPath();
     ctx.moveTo(px - 6, RULER - 10); ctx.lineTo(px + 7, RULER - 10); ctx.lineTo(px + 0.5, RULER); ctx.closePath(); ctx.fill();
@@ -277,46 +281,59 @@ export class Timeline {
 
   ruler(x0, W) {
     const ctx = this.ctx;
-    ctx.fillStyle = "#2a2b30";
+    ctx.fillStyle = "#11141b";
     ctx.fillRect(x0, 0, W, RULER);
     const steps = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600];
     const major = steps.find((s) => s * S.zoom >= 80) || 3600;
     const t0 = Math.floor(this.t(x0) / major) * major;
-    ctx.fillStyle = "#9a9ca3";
-    ctx.font = "10px -apple-system, 'Segoe UI', sans-serif";
+    ctx.font = "11px 'Segoe UI', -apple-system, sans-serif";
+    const gridHeight = CAPH + S.project.tracks.length * th();
     for (let t = t0; this.x(t) < x0 + W; t += major) {
-      const x = this.x(t);
+      const x = Math.round(this.x(t));
+      ctx.fillStyle = "rgba(96,108,129,.18)";
+      ctx.fillRect(x, RULER, 1, gridHeight);
+      ctx.fillStyle = "#b6c1d3";
+      ctx.fillText(U.fmt(t).replace(/\.00$/, ""), x + 4, 12);
+      ctx.fillStyle = "#606c81";
       ctx.fillRect(x, RULER - 8, 1, 8);
-      ctx.fillText(U.fmt(t).replace(/\.00$/, ""), x + 3, 11);
       for (let k = 1; k < 5; k++) ctx.fillRect(x + (major * S.zoom * k) / 5, RULER - 4, 1, 4);
     }
   }
 
   headers(x0, st, H) {
     const ctx = this.ctx, p = S.project;
-    ctx.fillStyle = "#26272b";
+    ctx.fillStyle = "#181c24";
     ctx.fillRect(x0, 0, HEADER, H);
     ctx.fillStyle = "#3a3c42";
     ctx.fillRect(x0 + HEADER - 1, 0, 1, H);
-    ctx.font = "600 11px -apple-system, 'Segoe UI', 'Malgun Gothic', sans-serif";
-    ctx.fillStyle = "#e8e8ea";
+    ctx.font = "600 12px 'Segoe UI', 'Malgun Gothic', -apple-system, sans-serif";
+    ctx.fillStyle = "#dcc4ff";
     ctx.fillText(T("captionsRow"), x0 + 10, RULER + 17);
+    const drawIcon = (shape, x, y, off) => {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.lineWidth = 1.4;
+      ctx.lineCap = ctx.lineJoin = "round";
+      ctx.strokeStyle = off ? "#ff8585" : "#b6c1d3";
+      ctx.stroke(shape);
+      if (off) ctx.stroke(strike);
+      ctx.restore();
+    };
     p.tracks.forEach((tr, ti) => {
       const y = this.rowY(ti);
-      ctx.fillStyle = "#e8e8ea";
+      ctx.fillStyle = "#0c0f15";
+      ctx.fillRect(x0, y - 1, HEADER - 1, 1);
       // 트랙이 낮으면 이름과 아이콘을 한 줄에
       const compact = th() < 52;
       const iy = compact ? y + th() / 2 + 5 : y + 42;
-      ctx.fillText(U.trackName(tr.name), x0 + 10, compact ? iy : y + 20);
-      ctx.fillStyle = tr.muted ? "#ff6b6b" : "#9a9ca3";
-      ctx.fillText(tr.muted ? "🔇" : "🔊", x0 + (compact ? 56 : 10), iy);
-      ctx.fillStyle = tr.hidden ? "#ff6b6b" : "#9a9ca3";
-      ctx.fillText(tr.hidden ? "🚫" : "👁", x0 + (compact ? 80 : 34), iy);
+      this.label(U.trackName(tr.name), x0 + 10, compact ? iy : y + 20, compact ? 43 : HEADER - 20, "#f0f4fb");
+      drawIcon(speaker, x0 + (compact ? 56 : 10), iy - 13, tr.muted);
+      drawIcon(eye, x0 + (compact ? 80 : 34), iy - 13, tr.hidden);
     });
-    ctx.fillStyle = "#2a2b30";
+    ctx.fillStyle = "#11141b";
     ctx.fillRect(x0, 0, HEADER, RULER);
-    ctx.fillStyle = "#ff4d4d";
-    ctx.font = "600 11px -apple-system, 'Segoe UI', sans-serif";
+    ctx.fillStyle = "#ff8585";
+    ctx.font = "600 12px 'Segoe UI', -apple-system, sans-serif";
     ctx.fillText(U.fmt(S.time), x0 + 8, 16);
   }
 
@@ -470,7 +487,11 @@ export class Timeline {
     if (d.type === "range") {
       if (Math.abs(x - d.sx) < 4) return;
       const to = this.snap(this.t(Math.max(x, this.sc.scrollLeft + HEADER)));
-      S.sel.clear();
+      if (S.sel.size || S.selCap) {
+        S.sel.clear();
+        S.selCap = null;
+        window.dispatchEvent(new Event("selection"));
+      }
       S.markIn = Math.min(d.from, to);
       S.markOut = Math.max(d.from, to);
       seek(to);
