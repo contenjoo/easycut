@@ -97,8 +97,14 @@ function contrast(pixels, box) {
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
     browser = await chromium.launch({executablePath: process.env.EASYCUT_CHROME || undefined, args:["--autoplay-policy=no-user-gesture-required","--enable-unsafe-swiftshader"]});
     const page = await browser.newPage({viewport:{width:1220,height:880}});
-    const errors = [];
+    const errors = [], diagnostics = [];
     page.on("pageerror", error => errors.push(String(error)));
+    page.on("console", message => {
+      if (message.type() === "error") diagnostics.push(message.text().slice(0, 300));
+    });
+    page.on("response", res => {
+      if (res.status() >= 400) diagnostics.push(res.status() + " " + new URL(res.url()).pathname);
+    });
     await page.addInitScript(installFixture);
     await page.goto("http://127.0.0.1:"+server.address().port+"/studio.html");
     await page.locator("#camera").check();
@@ -111,7 +117,24 @@ function contrast(pixels, box) {
       const button = page.getByRole("button",{name:label,exact:true});
       if (key !== "off") {
         await button.click();
-        await page.waitForFunction(label => [...document.querySelectorAll("#camera-background button")].some(b=>b.textContent===label && b.getAttribute("aria-pressed")==="true"),label);
+        // The worker signals the first composited frame independently of the page's paint loop.
+        try {
+          await page.waitForFunction(name => {
+            const picker = document.querySelector("#camera-background");
+            return picker.getAttribute("aria-busy") === "false" &&
+              [...picker.querySelectorAll("button")].some(b => b.textContent === name && b.getAttribute("aria-pressed") === "true");
+          }, label, {polling: 100, timeout: 30000});
+        } catch (error) {
+          const state = await page.evaluate(() => ({
+            phase: document.body.dataset.phase,
+            notice: document.querySelector("#notice")?.textContent,
+            busy: document.querySelector("#camera-background")?.getAttribute("aria-busy"),
+            selected: document.querySelector('#camera-background [aria-pressed="true"]')?.textContent,
+          }));
+          console.error("Camera background switch failed", {key, label, state, errors, diagnostics:diagnostics.slice(-6)});
+          throw error;
+        }
+        console.log("Applied camera background:", key);
       }
       await page.waitForTimeout(1800);
     }
