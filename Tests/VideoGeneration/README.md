@@ -15,6 +15,8 @@ xcrun swiftc -module-cache-path /private/tmp/easycut-generation-test-modules Sou
 
 EasyCut의 영상 생성 도구가 설치된 Mac에서 다음 명령을 실행합니다. 앱과 같은 렌더러에 2초짜리 기술 검증 장면을 넣습니다. AI 계정이나 API 키는 필요하지 않습니다.
 
+검사 폴더는 아래와 같이 시스템 임시 폴더에 만듭니다. 셀프테스트에서는 내장 브라우저까지 이 폴더에 풉니다. macOS에서 바탕화면 아래에 브라우저를 풀었을 때 Canvas 캡처가 시간 초과된 사례가 있습니다. 일반 앱은 브라우저를 사용자 라이브러리의 Application Support에 준비합니다.
+
 ```sh
 qa_dir=$(mktemp -d)
 EASYCUT_SELFTEST_ONLY=video-generation \

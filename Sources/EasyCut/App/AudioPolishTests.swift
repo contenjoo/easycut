@@ -27,10 +27,11 @@ extension SelfTest {
         }
 
         // 1) 소음 줄이기: 앞 1초는 소음만, 뒤는 소리+소음
-        let noisy = try await make("noisy.wav", ["-f", "lavfi", "-i", "anoisesrc=d=4:c=pink:a=0.08:r=48000",
-                                                 "-f", "lavfi", "-i", "sine=f=330:d=4:r=48000",
-                                                 "-filter_complex", "[1]volume=0.4,adelay=1000|1000[s];[0][s]amix=inputs=2:normalize=0",
-                                                 "-ac", "1"])
+        // 배포용 FFmpeg에는 lavfi 입력 장치가 없으므로 필터 그래프 안에서 시험 신호를 만든다.
+        let noisy = try await make("noisy.wav", [
+            "-filter_complex", "anoisesrc=d=4:c=pink:a=0.08:r=48000:seed=42[n];sine=f=330:d=4:r=48000,volume=0.4,adelay=1000|1000[s];[n][s]amix=inputs=2:normalize=0",
+            "-ac", "1"
+        ])
         let noisyAsset = try await MediaProbe.probe(noisy)
         try? FileManager.default.removeItem(at: AudioPolish.denoisedURL(for: noisyAsset))
         let clean = try await AudioPolish.ensureDenoised(noisyAsset)
@@ -50,7 +51,7 @@ extension SelfTest {
         check(exported < before - 6, "소음 줄이기: 내보낸 파일에도 적용 (\(Int(exported)) dB)")
 
         // 2) 음량 맞추기: 작은 소리 → -14 LUFS
-        let quiet = try await make("quiet.m4a", ["-f", "lavfi", "-i", "sine=f=440:d=5:r=48000", "-af", "volume=0.02", "-c:a", "aac"])
+        let quiet = try await make("quiet.m4a", ["-filter_complex", "sine=f=440:d=5:r=48000,volume=0.02", "-c:a", "aac"])
         let quietAsset = try await MediaProbe.probe(quiet)
         var q = Project()
         q.assets = [quietAsset]
@@ -63,8 +64,10 @@ extension SelfTest {
         let loudDur = try await AVURLAsset(url: loudOut).load(.duration).seconds
         check(abs(loudDur - 5) < 0.15, "음량 맞추기: 길이 유지 (\(loudDur))")
         // 영상이 있는 MP4도 영상은 그대로 두고 소리만 맞춘다
-        let video = try await make("clip.mp4", ["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=3", "-f", "lavfi", "-i", "sine=f=500:d=3",
-                                                "-af", "volume=0.03", "-c:v", "h264_videotoolbox", "-b:v", "800k", "-c:a", "aac", "-shortest"])
+        let video = try await make("clip.mp4", [
+            "-filter_complex", "testsrc2=s=320x180:r=30:d=3;sine=f=500:d=3,volume=0.03",
+            "-c:v", "h264_videotoolbox", "-b:v", "800k", "-c:a", "aac", "-shortest"
+        ])
         let videoAsset = try await MediaProbe.probe(video)
         var v = Project()
         v.assets = [videoAsset]
@@ -79,8 +82,8 @@ extension SelfTest {
         check(abs(vl + 16) < 1.5 && vTracks.count == 1, "음량 맞추기 MP4: \(String(format: "%.1f", vl)) LUFS, 영상 트랙 유지")
 
         // 3) 배경음악 자동 줄이기: 1~2초에 말소리(대본 단어)가 있으면 음악이 약 -12 dB
-        let voice = try await make("voice.m4a", ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "5", "-c:a", "aac"])
-        let music = try await make("music.m4a", ["-f", "lavfi", "-i", "sine=f=220:d=5:r=48000", "-af", "volume=0.3", "-c:a", "aac"])
+        let voice = try await make("voice.m4a", ["-filter_complex", "anullsrc=r=48000:cl=mono", "-t", "5", "-c:a", "aac"])
+        let music = try await make("music.m4a", ["-filter_complex", "sine=f=220:d=5:r=48000,volume=0.3", "-c:a", "aac"])
         var voiceAsset = try await MediaProbe.probe(voice)
         voiceAsset.words = [Word(text: "안녕", start: 1.0, end: 1.4), Word(text: "하세요", start: 1.5, end: 2.0)]
         let musicAsset = try await MediaProbe.probe(music)
