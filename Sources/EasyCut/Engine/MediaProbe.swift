@@ -56,7 +56,9 @@ enum MediaProbe {
         }
         let k: MediaKind = videoTracks.isEmpty ? .audio : .video
         guard duration.isFinite, duration > 0 else { throw MediaError.failed("길이를 읽을 수 없습니다: \(name)") }
-        return MediaAsset(path: url.path, name: name, kind: k, duration: duration, width: w, height: h, hasAudio: !audioTracks.isEmpty)
+        let media = MediaAsset(path: url.path, name: name, kind: k, duration: duration, width: w, height: h, hasAudio: !audioTracks.isEmpty)
+        await SourceRates.record(media, video: videoTracks.first, audio: audioTracks.first)
+        return media
     }
 
     static func orientation(_ t: CGAffineTransform) -> CGImagePropertyOrientation {

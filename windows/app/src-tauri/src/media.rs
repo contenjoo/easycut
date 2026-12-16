@@ -11,7 +11,7 @@ const AUDIO_EXT: &[&str] = &["mp3", "wav", "m4a", "aac", "aif", "aiff", "flac", 
 pub fn probe(path: &Path) -> Result<MediaAsset, String> {
     let ffprobe = tools::find_tool("ffprobe").ok_or("ffprobe를 찾을 수 없습니다. EasyCut을 다시 설치해 주세요.")?;
     let out = tools::command(&ffprobe)
-        .args(["-v", "error", "-show_entries", "stream=codec_type,width,height:stream_tags=rotate:stream_side_data=rotation:format=duration", "-of", "json"])
+        .args(["-v", "error", "-show_entries", "stream=codec_type,width,height,bit_rate,avg_frame_rate:stream_tags=rotate:stream_side_data=rotation:format=duration", "-of", "json"])
         .arg(path)
         .output()
         .map_err(|e| format!("ffprobe 실행 실패: {e}"))?;
@@ -47,7 +47,19 @@ pub fn probe(path: &Path) -> Result<MediaAsset, String> {
     if (rotation.abs() as i64 % 180) == 90 {
         std::mem::swap(&mut vw, &mut vh);
     }
+    let mut extra = serde_json::Map::new();
+    if let Some(stream) = video {
+        if let Some(rate) = stream["bit_rate"].as_str().and_then(|v| v.parse::<u64>().ok()) {
+            extra.insert("sourceVideoRate".into(), rate.into());
+        }
+        if let Some((a,b)) = stream["avg_frame_rate"].as_str().and_then(|s| s.split_once('/')) {
+            if let (Ok(n),Ok(d)) = (a.parse::<u32>(), b.parse::<u32>()) {
+                if d > 0 { extra.insert("sourceFPS".into(), (f64::from(n) / f64::from(d)).into()); }
+            }
+        }
+    }
     Ok(MediaAsset {
+        extra,
         id: Id::new(),
         path: path.to_string_lossy().to_string(),
         name: name_of(path),

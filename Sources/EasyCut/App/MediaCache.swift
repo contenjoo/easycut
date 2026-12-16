@@ -19,6 +19,7 @@ final class MediaCache: ObservableObject {
     func prepare(_ asset: MediaAsset) {
         guard !pending.contains(asset.id), thumbs[asset.id] == nil || waveforms[asset.id] == nil, !asset.isMissing else { return }
         pending.insert(asset.id)
+        Task { await SourceRates.preload(asset) }
         Task { [weak self] in
             async let t = Self.makeThumbs(asset)
             async let w = asset.hasAudio ? Self.makeWaveform(asset.url) : nil

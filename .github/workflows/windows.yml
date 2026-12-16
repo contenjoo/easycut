@@ -155,7 +155,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           cargo test -p easycut-windows --lib studio::tests:: -- --include-ignored --test-threads=1
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          node --test app/tests/effects-preview.test.mjs app/tests/effect-controls.test.mjs
+          node --test app/tests/effects-preview.test.mjs app/tests/effect-controls.test.mjs app/tests/export-estimate.test.mjs
           if ($LASTEXITCODE -ne 0) { exit 1 }
           node app/tests/natural-edit.test.mjs
           if ($LASTEXITCODE -ne 0) { exit 1 }

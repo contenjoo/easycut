@@ -180,6 +180,10 @@ pub fn out_size(p: &Project, short: u32) -> (i64, i64) {
 }
 
 pub fn export(p: &Project, opts: &Options, progress: impl Fn(f64), cancel: impl Fn() -> bool) -> Result<(), String> {
+    render(p, opts, None, progress, cancel)
+}
+
+pub fn render(p: &Project, opts: &Options, budget: Option<u64>, progress: impl Fn(f64), cancel: impl Fn() -> bool) -> Result<(), String> {
     // 내보내는 동안은 업데이트 설치를 막는다
     let _busy = tools::mark_busy();
     #[cfg(test)]
@@ -385,6 +389,16 @@ pub fn export(p: &Project, opts: &Options, progress: impl Fn(f64), cancel: impl 
         "prores" => args.extend(a(&["-map", "[vout]", "-map", "[aout]", "-c:v", "prores_ks", "-profile:v", "2", "-c:a", "pcm_s16le"])),
         "hevc" => args.extend(a(&["-map", "[vout]", "-map", "[aout]", "-c:v", "libx265", "-preset", "fast", "-crf", "24", "-tag:v", "hvc1", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"])),
         _ => args.extend(a(&["-map", "[vout]", "-map", "[aout]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"])),
+    }
+    if let Some(rate) = budget {
+        let sound = if audio_only { rate.min(192000) } else { (rate / 6).clamp(48000, 192000) };
+        if let Some(i) = args.iter().position(|v| v == "-b:a") {
+            args[i + 1] = sound.to_string();
+        }
+        if let Some(i) = args.iter().position(|v| v == "-crf") {
+            args[i] = "-b:v".into();
+            args[i + 1] = rate.saturating_sub(sound).to_string();
+        }
     }
     if !audio_only && opts.format != "png" {
         args.push("-r".into());

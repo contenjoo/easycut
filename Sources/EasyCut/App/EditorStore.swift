@@ -58,6 +58,7 @@ final class EditorStore: ObservableObject {
     @Published var showShortcuts = false
     @Published var showSTTSettings = false
     @Published var showSilenceSheet = false
+    @Published var showInpaint = false
     @Published var showLinkSheet = false
     @Published var showClaudeSheet = false
     @Published var showNaturalEdit = false

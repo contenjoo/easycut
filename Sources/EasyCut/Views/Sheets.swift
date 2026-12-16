@@ -15,8 +15,80 @@ struct ExportSheet: View {
     @State private var done: URL?
     @State private var error: String?
     @State private var task: Task<Void, Never>?
-    @State private var box = Exporter.Box()
+    @StateObject private var automatic = AutomaticExport()
     @State private var started = Date()
+    @State private var maxMB = 0
+    @State private var customMB = "100"
+
+    private var estimate: ExportEstimate? {
+        guard store.project.duration > 0, !limited || limit != nil else { return nil }
+        return ExportEstimate(project: store.project, format: format, size: outSize, captions: burnCaptions, limit: limit)
+    }
+
+    @ViewBuilder private var estimateLabel: some View {
+        if let input = estimate {
+            let value = automatic.readout(for: input)
+            let active = automatic.request == input
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(value.exact ? "실제 파일 용량" : "예상 파일 용량")
+                    if !value.exact {
+                        if active && automatic.failure != nil {
+                            Text("· 정밀 계산 실패")
+                        } else if active {
+                            Text("· 정밀 계산 중 \(min(99, Int(automatic.progress * 100)))%")
+                        }
+                    }
+                }
+                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Text(verbatim: (value.exact ? "" : "약 ") + ExportEstimate.display(value.bytes))
+                    .font(.headline.monospacedDigit()).foregroundStyle(Theme.accentColor)
+            }
+            .help(value.exact ? "\(Int(value.bytes)) bytes · 별도 SRT 파일 제외" :
+                "출력 설정과 길이로 추정한 값입니다. 인코딩이 끝나면 실제 파일 크기로 바뀝니다.")
+        } else {
+            Text("예상 파일 용량 —").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var limited: Bool { format != .movProRes && maxMB != 0 }
+    private var limit: ExportLimit? {
+        guard limited else { return nil }
+        return ExportLimit(mb: maxMB == -1 ? Int(customMB) ?? 0 : maxMB)
+    }
+
+    @ViewBuilder private var sizeControls: some View {
+        if format != .movProRes {
+            Picker("최대 용량", selection: $maxMB) {
+                Text("자동 (제한 없음)").tag(0)
+                ForEach([10, 25, 50, 100, 200, 500, 1000], id: \.self) { n in
+                    Text(verbatim: "\(n) MB").tag(n)
+                }
+                Text("직접 입력").tag(-1)
+            }
+            if maxMB == -1 {
+                HStack {
+                    TextField("용량", text: $customMB).textFieldStyle(.roundedBorder)
+                        .multilineTextAlignment(.trailing)
+                    Text("MB")
+                }
+            }
+            if let limit {
+                let rate = limit.budget(seconds: store.project.duration)
+                let low = format == .m4a ? rate < 48000 : Double(rate) < outSize.width * outSize.height * store.project.fps * 0.03
+                Text("최대 \(limit.bytes / 1_000_000) MB · 약 \(rate / 1000) kbps 이내")
+                    .font(.caption).foregroundStyle(.secondary)
+                if low {
+                    Text("영상 길이에 비해 용량이 작아 품질이 떨어지거나 저장이 어려울 수 있습니다.")
+                        .font(.caption).foregroundStyle(.orange)
+                }
+            } else if limited {
+                Text("1~100,000 MB 사이의 정수를 입력하세요.").foregroundStyle(.red)
+            }
+        } else {
+            Text("용량을 지정하려면 MP4를 선택하세요.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
 
     var format: ExportFormat { ExportFormat(rawValue: formatRaw) ?? .mp4H264 }
 
@@ -40,6 +112,9 @@ struct ExportSheet: View {
             if let done {
                 VStack(alignment: .leading, spacing: 10) {
                     Label("내보내기 완료!", systemImage: "checkmark.circle.fill").font(.headline).foregroundStyle(.green)
+                    if let bytes = try? ExportLimit.count(done) {
+                        Text(verbatim: ExportEstimate.display(Double(bytes))).monospacedDigit()
+                    }
                     Text(done.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                     HStack {
                         Button("Finder에서 보기") { NSWorkspace.shared.activateFileViewerSelecting([done]) }
@@ -48,10 +123,13 @@ struct ExportSheet: View {
                         Button("닫기") { dismiss() }.keyboardShortcut(.defaultAction)
                     }
                 }
-            } else if let progress {
+            } else if progress != nil {
+                let progress = automatic.progress
                 VStack(alignment: .leading, spacing: 8) {
+                    if automatic.bytes != nil { Text("파일 저장 중…") }
                     ProgressView(value: progress)
                     HStack {
+                        if limited && progress >= 0.7 && progress < 1 { Text("용량 조절 중…") }
                         Text("\(Int(progress * 100))%").monospacedDigit()
                         if progress > 0.03 {
                             let el = Date().timeIntervalSince(started)
@@ -59,8 +137,8 @@ struct ExportSheet: View {
                         }
                         Spacer()
                         Button("취소") {
-                            box.session?.cancelExport()
                             task?.cancel()
+                            automatic.reset()
                         }
                     }
                 }
@@ -81,6 +159,7 @@ struct ExportSheet: View {
                     Picker("형식", selection: $formatRaw) {
                         ForEach(ExportFormat.allCases) { Text(L($0.rawValue)).tag($0.rawValue) }
                     }
+                    sizeControls
                     if format != .m4a {
                         Picker("해상도", selection: $resolution) {
                             Text("프로젝트 크기 (\(Int(store.project.canvasWidth))×\(Int(store.project.canvasHeight)))").tag(0)
@@ -109,20 +188,32 @@ struct ExportSheet: View {
                 }
                 .formStyle(.grouped)
                 .scrollContentBackground(.hidden)
-                .frame(height: 320)
-                if let error { Text(L(error)).foregroundStyle(.red).font(.callout) }
+                .frame(height: 390)
+                if let message = error ?? automatic.failure {
+                    Text(L(message)).foregroundStyle(.red).font(.callout).lineLimit(3).help(message)
+                }
                 HStack {
+                    estimateLabel
                     Spacer()
                     Button("취소") { dismiss() }.keyboardShortcut(.cancelAction)
                     Button("내보내기…") { start() }
                         .keyboardShortcut(.defaultAction)
-                        .disabled(store.project.duration <= 0)
+                        .disabled(store.project.duration <= 0 || (limited && limit == nil))
                 }
             }
         }
         .padding(22)
         .frame(width: 500)
         .background(Theme.panelBG)
+        .onChange(of: estimate, initial: true) { _, request in
+            guard progress == nil && done == nil else { return }
+            error = nil
+            automatic.schedule(request)
+        }
+        .onDisappear {
+            task?.cancel()
+            automatic.reset()
+        }
     }
 
     func start() {
@@ -140,23 +231,25 @@ struct ExportSheet: View {
     }
 
     func run(to url: URL) {
-        let p = store.project, f = format, size = outSize, burn = burnCaptions, srt = alsoSRT
+        guard let request = estimate else { return }
+        let p = request.project, srt = alsoSRT
         error = nil
         progress = 0
         started = Date()
         store.player.pause()
-        task = Task {
+        task = Task { @MainActor in
             do {
-                try await Exporter.export(project: p, format: f, size: size, burnCaptions: burn, to: url, cancel: box) { v in
-                    Task { @MainActor in if progress != nil { progress = v } }
-                }
+                let output = try await automatic.result(for: request)
+                try await output.save(to: url)
                 if srt, !p.captions.isEmpty {
                     try Exporter.exportSRT(p.captions, to: url.deletingPathExtension().appendingPathExtension("srt"))
                 }
                 done = url
+                automatic.reset()
                 progress = nil
             } catch is CancellationError {
                 progress = nil
+                if !Task.isCancelled { automatic.schedule(estimate) }
             } catch {
                 self.error = error.localizedDescription
                 progress = nil

@@ -248,6 +248,10 @@ struct AppCommands: Commands {
             Button("다음 편집점  (↓)") { store.jumpEditPoint(forward: true) }
         }
         CommandMenu("도구") {
+            if FileManager.default.isExecutableFile(atPath: AppPaths.support.appendingPathComponent("Inpaint/venv/bin/python").path),
+               FileManager.default.fileExists(atPath: AppPaths.support.appendingPathComponent("Inpaint/lama.onnx").path) {
+                Button("영어 자막 AI 제거…") { store.showInpaint = true }
+            }
             Button("음성 인식 (STT)") { store.transcribeTimeline() }.keyboardShortcut("r", modifiers: [.command, .shift])
             Button("대본으로 자막 만들기") { store.generateCaptions() }.keyboardShortcut("c", modifiers: [.command, .shift])
             Button("무음 컷 (원클릭)…") { store.showSilenceSheet = true }.keyboardShortcut("x", modifiers: [.command, .shift])

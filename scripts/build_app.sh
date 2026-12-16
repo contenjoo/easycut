@@ -16,7 +16,7 @@ mkdir -p "$ROOT/.build" "$ROOT/dist"
 WORK=$(mktemp -d "$ROOT/.build/app-build.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 APP="$WORK/EasyCut.app"
-VERSION="1.21.0"
+VERSION="1.22.0"
 
 # 서명: 키체인에 'EasyCut Self-Signed' 인증서가 있으면 그것으로 (업데이트해도 macOS 권한이 유지됨), 없으면 ad-hoc
 SIGN_ID="${EASYCUT_SIGN_ID:-EasyCut Self-Signed}"
@@ -62,6 +62,7 @@ cat > "$APP/Contents/Resources/en.lproj/InfoPlist.strings" <<'STRINGS'
 STRINGS
 cp "$BIN" "$APP/Contents/MacOS/EasyCut"
 cp "$ROOT/Resources/VideoSkillNotices.txt" "$APP/Contents/Resources/VideoSkillNotices.txt"
+cp "$ROOT/Resources/inpaint.py" "$APP/Contents/Resources/inpaint.py"
 mkdir -p "$APP/Contents/Resources/HyperFrames"
 cp "$ROOT/Resources/HyperFrames/"{package.json,package-lock.json} "$APP/Contents/Resources/HyperFrames/"
 mkdir -p "$APP/Contents/Resources/CameraBackgrounds"
@@ -104,7 +105,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>CFBundleVersion</key><string>39</string>
+  <key>CFBundleVersion</key><string>40</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleLocalizations</key><array><string>ko</string><string>en</string></array>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
@@ -191,7 +192,7 @@ if [ "$INSTALL_APP" = true ]; then
   # Replace the bundle instead of merging: stale files invalidate the new signature.
   PREVIOUS="$WORK/previous.app"
   if [ -d /Applications/EasyCut.app ]; then
-    BACKUP="$ROOT/dist/EasyCut-before-$VERSION-install.app.zip"
+    BACKUP="$ROOT/dist/EasyCut-before-$VERSION-export-size-$(date +%Y%m%d-%H%M%S).app.zip"
     ditto -c -k --sequesterRsrc --keepParent /Applications/EasyCut.app "$WORK/previous.app.zip"
     unzip -tq "$WORK/previous.app.zip" >/dev/null
     mv -f "$WORK/previous.app.zip" "$BACKUP"

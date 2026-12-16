@@ -8,6 +8,7 @@ mod control;
 mod edits;
 mod effect_edit;
 mod export;
+mod export_preview;
 mod fonts;
 mod link;
 mod media;
@@ -1460,6 +1461,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState { editor: Mutex::new(Editor::default()), cancel: Arc::new(AtomicBool::new(false)), ui: Mutex::default() })
+        .manage(export_preview::Queue::default())
         .manage(ai::Ai::default())
         .manage(generation::Generation::default())
         .manage(studio::Live::default())
@@ -1467,6 +1469,7 @@ pub fn run() {
         .manage(clicks::Clicks::default())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
+            export_preview::prepare_export, export_preview::discard_export, export_preview::save_export,
             generation::generation_state, generation::generation_capabilities, generation::generation_catalog,
             generation::generation_save_key, generation::generation_connect, generation::generation_start,
             generation::generation_render, generation::generation_cancel, generation::generation_import, generation::generation_open,

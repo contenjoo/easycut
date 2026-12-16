@@ -1,3 +1,4 @@
+import { estimateBytes, displayBytes } from "./export-estimate.js";
 import { naturalEditDialog } from "./natural-edit.js";
 import { renderClipEffects } from "./effect-controls.js";
 import { initFontBrowser } from "./font-browser.js";
@@ -648,13 +649,62 @@ async function exportDialog() {
   const pref = (k, d) => { try { const v = localStorage.getItem("export." + k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } };
   const setPref = (k, v) => { try { localStorage.setItem("export." + k, JSON.stringify(v)); } catch (_) {} };
   const o = { format: pref("format", "mp4"), res: pref("res", 1080), burn: pref("burn", true), srt: pref("srt", false) };
-  let p = S.project;
+  let p = S.project, current, timer, generation = 0, closed = false;
+  let choice = "0", custom = "100";
+  const modal = $("#modal");
+  function discard() {
+    clearTimeout(timer);
+    const prev = current;
+    current = null;
+    if (prev) invoke("discard_export", { token: prev.token }).catch(console.error);
+  }
+  const stopListening = await listen("export-measure", ({payload}) => {
+    if (payload.token !== current?.token) return;
+    const pct = Math.min(99, Math.floor(payload.value * 100));
+    const el = box.querySelector("#e-status");
+    if (el) el.textContent = L("정밀 계산 중") + " " + pct + "%";
+    const pr = box.querySelector("#e-pr");
+    if (pr) pr.value = payload.value;
+  });
+  const observer = new MutationObserver(() => {
+    if (modal.classList.contains("hidden") || !box.querySelector("#e-go,#e-pr")) closePreview();
+  });
+  function closePreview() {
+    if (closed) return;
+    closed = true;
+    observer.disconnect();
+    stopListening();
+    discard();
+  }
+  function begin(job) {
+    if (!job.promise) {
+      job.promise = invoke("prepare_export", job.args);
+      job.promise.then(bytes => {
+        if (current !== job || !box.querySelector("#e-size")) return;
+        box.querySelector("#e-size").textContent = L("실제 파일 용량") + " · " + displayBytes(bytes);
+        box.querySelector("#e-status").textContent = "";
+      }, err => {
+        if (current !== job || !box.querySelector("#e-size")) return;
+        box.querySelector("#e-status").textContent = L(String(err));
+        job.promise = null;
+      });
+    }
+    return job.promise;
+  }
   const draw = async () => {
+    const revision = ++generation;
+    discard();
     p = S.project;
     const [w, h] = await invoke("export_size", { height: o.res });
+    if (revision !== generation || closed) return;
     const audio = o.format === "m4a";
     box.innerHTML = `<h2>${L("내보내기")}</h2>
       <div class="row"><label>${L("형식")}</label><select id="e-fmt">${EXPORT_FORMATS.map(([v, t]) => `<option value="${v}" ${o.format === v ? "selected" : ""}>${L(t)}</option>`).join("")}</select></div>
+      ${o.format === "prores" ? "" : `<div class="row"><label>${L("최대 용량")}</label><select id="e-limit">
+        <option value="0">${L("자동 (제한 없음)")}</option>
+        ${[10,25,50,100,200,500,1000].map(n => `<option value="${n}">${n} MB</option>`).join("")}
+        <option value="custom">${L("직접 입력")}</option></select>
+        <input id="e-custom" type="number" min="1" max="100000" step="1" aria-label="MB" style="width:85px"><span id="e-unit">MB</span></div>`}
       ${audio ? "" : `<div class="row"><label>${L("해상도")}</label><select id="e-res">
         <option value="0">${L("프로젝트 크기 ({}×{})", p.canvasWidth, p.canvasHeight)}</option>
         ${[[2160, "2160p (4K)"], [1080, "1080p (FHD)"], [720, "720p (HD)"], [480, "480p"]].map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select></div>
@@ -665,12 +715,34 @@ async function exportDialog() {
       ${p.loudnessTarget != null ? `<div class="row"><label>${L("목표 음량")}</label><select id="e-lufs">${[[-14, "유튜브·쇼츠 (-14 LUFS)"], [-16, "강의·팟캐스트 (-16 LUFS)"], [-23, "방송 (-23 LUFS)"]].map(([v, t]) => `<option value="${v}" ${Math.round(p.loudnessTarget) === v ? "selected" : ""}>${L(t)}</option>`).join("")}</select></div>` : ""}
       <div class="row"><label></label><label class="hint" style="width:auto"><input type="checkbox" id="e-duck" ${p.autoDuck ? "checked" : ""}/> ${L("말할 때 배경음악 자동으로 줄이기")}</label></div>
       <p class="hint">${audio ? L("길이 {}", U.fmt(U.duration())) : L("출력 {}×{} · 길이 {}", w, h, U.fmt(U.duration()))}</p>
+      <div class="row"><strong id="e-size" aria-live="polite"></strong><span class="hint" id="e-status"></span></div>
       <div class="btns"><button id="e-cancel">${L("취소")}</button><button class="primary" id="e-go">${L("내보내기…")}</button></div>`;
     const q = (s) => box.querySelector(s);
+    function schedule() {
+      discard();
+      const maxMb = o.format === "prores" ? 0 : Number(choice === "custom" ? custom : choice);
+      const valid = Number.isInteger(maxMb) && maxMb <= 100000 && maxMb >= (o.format !== "prores" && choice === "custom" ? 1 : 0);
+      q("#e-go").disabled = !valid;
+      q("#e-status").textContent = "";
+      if (!valid) { q("#e-size").textContent = L("1~100,000 MB 사이의 정수를 입력하세요."); return; }
+      q("#e-size").textContent = L("예상 파일 용량") + " · " + displayBytes(estimateBytes(p,w,h,o.format,maxMb));
+      const token = crypto.randomUUID();
+      const job = {token, args: { token, height:o.res, burnCaptions:o.burn, format:o.format, maxMb }};
+      current = job;
+      timer = setTimeout(() => begin(job), 550);
+    }
+    if (q("#e-limit")) {
+      q("#e-limit").value = choice;
+      q("#e-custom").value = custom;
+      const visibility = () => { q("#e-custom").hidden = q("#e-unit").hidden = choice !== "custom"; };
+      visibility();
+      q("#e-limit").onchange = e => { choice = e.target.value; visibility(); schedule(); };
+      q("#e-custom").oninput = e => { custom = e.target.value; schedule(); };
+    }
     if (q("#e-res")) q("#e-res").value = String(o.res);
     q("#e-fmt").onchange = (e) => { o.format = e.target.value; setPref("format", o.format); draw(); };
     if (q("#e-res")) q("#e-res").onchange = (e) => { o.res = +e.target.value; setPref("res", o.res); draw(); };
-    if (q("#e-cap")) q("#e-cap").onchange = (e) => { o.burn = e.target.checked; setPref("burn", o.burn); };
+    if (q("#e-cap")) q("#e-cap").onchange = (e) => { o.burn = e.target.checked; setPref("burn", o.burn); schedule(); };
     q("#e-srt").onchange = (e) => { o.srt = e.target.checked; setPref("srt", o.srt); };
     const projectProp = async (props) => { await run("update_project", { props }); draw(); };
     q("#e-loud").onchange = (e) => projectProp({ loudnessTarget: e.target.checked ? -14 : null });
@@ -678,6 +750,7 @@ async function exportDialog() {
     q("#e-duck").onchange = (e) => projectProp({ autoDuck: e.target.checked });
     q("#e-cancel").onclick = () => $("#modal").classList.add("hidden");
     q("#e-go").onclick = go;
+    schedule();
   };
   const go = async () => {
     const [, label, ext] = EXPORT_FORMATS.find((f) => f[0] === o.format);
@@ -685,40 +758,36 @@ async function exportDialog() {
     const path = await tauri.dialog.save({ defaultPath: `${base} ${L("편집본")}.${ext}`, filters: [{ name: label, extensions: [ext] }] });
     if (!path) return;
     player.pause();
-    const started = performance.now();
+    const job = current;
+    if (!job || closed) return;
+    clearTimeout(timer);
     box.innerHTML = `<h2>${L("내보내기")}</h2><progress id="e-pr" max="1" style="width:100%"></progress>
-      <div class="row"><span id="e-pct" class="hint">0%</span><span id="e-eta" class="hint"></span><span class="spacer"></span><button id="e-stop">${L("취소")}</button></div>`;
-    box.querySelector("#e-stop").onclick = () => invoke("cancel_job");
-    const un = await listen("job", (e) => {
-      if (e.payload.id !== "export") return;
-      const v = e.payload.value;
-      const pr = box.querySelector("#e-pr");
-      if (!pr) return;
-      pr.value = v;
-      box.querySelector("#e-pct").textContent = Math.round(v * 100) + "%";
-      if (v > 0.03 && v < 1) {
-        const el = (performance.now() - started) / 1000;
-        box.querySelector("#e-eta").textContent = " · " + L("남은 시간 약 {}", U.fmt(el / v - el).replace(/\.\d+$/, ""));
-      }
-    });
+        <div class="row"><span id="e-status"></span><button id="e-stop">${L("취소")}</button></div>`;
+    box.querySelector("#e-stop").onclick = () => { closePreview(); modal.classList.add("hidden"); };
     try {
-      await invoke("export_video", { path, height: o.res, burnCaptions: o.burn, format: o.format, alsoSrt: o.srt });
-      box.innerHTML = `<h2>✅ ${L("내보내기 완료!")}</h2><p class="hint" style="word-break:break-all">${esc(path)}</p>
+      const measured = await begin(job);
+      if (closed || job !== current) return;
+      const saved = await invoke("save_export", {path, token:job.token, alsoSrt:o.srt});
+      if (closed) return;
+      if (saved !== measured) throw new Error(L("파일 복사 검증 실패"));
+      box.innerHTML = `<h2>✅ ${L("내보내기 완료!")} · ${displayBytes(saved)}</h2><p class="hint" style="word-break:break-all">${esc(path)}</p>
         <div class="btns"><button id="e-show">${L("탐색기에서 보기")}</button><button id="e-play">${L("재생")}</button><span class="spacer"></span><button class="primary" id="e-close">${L("닫기")}</button></div>`;
       box.querySelector("#e-show").onclick = () => invoke("reveal_file", { path });
       box.querySelector("#e-play").onclick = () => invoke("open_file", { path });
       box.querySelector("#e-close").onclick = () => $("#modal").classList.add("hidden");
     } catch (e) {
+      if (closed) return;
       const msg = L(String(e?.message ?? e));
       box.innerHTML = `<h2>${L("내보내기")}</h2><p class="hint" style="color:#ff7b7b;white-space:pre-line">${esc(msg)}</p>
         <div class="btns"><button class="primary" id="e-close">${L("닫기")}</button></div>`;
       box.querySelector("#e-close").onclick = () => $("#modal").classList.add("hidden");
     } finally {
-      un();
+      closePreview();
     }
   };
   await draw();
-  $("#modal").classList.remove("hidden");
+  modal.classList.remove("hidden");
+  observer.observe(modal, {attributes:true, attributeFilter:["class"], childList:true, subtree:true});
 }
 
 

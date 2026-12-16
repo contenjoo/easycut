@@ -45,6 +45,7 @@ struct ContentView: View {
         .sheet(isPresented: $store.showShortcuts) { ShortcutsSheet() }
         .sheet(isPresented: $store.showSTTSettings) { STTSettingsSheet(store: store, downloader: store.downloader) }
         .sheet(isPresented: $store.showSilenceSheet) { SilenceSheet(store: store) }
+        .sheet(isPresented: $store.showInpaint) { InpaintSheet(store: store) }
         .sheet(isPresented: $store.showLinkSheet) { LinkSheet(store: store) }
         .sheet(isPresented: $store.showClaudeSheet) { ConnectSheet(ai: store.ai) }
         .sheet(isPresented: $store.showNaturalEdit) { NaturalEditSheet(store: store, ai: store.ai) }

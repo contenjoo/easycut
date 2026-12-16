@@ -1,6 +1,14 @@
 // 영어 문구표: 한국어 원문 → 영어. 맥 앱 LocTable.swift를 바탕으로, 윈도우에만 있는 문구를 더했다.
 // 새 한국어 문구를 L("…")로 쓰면 여기에 영어를 추가한다.
 window.EN = {
+  "최대 용량": "Maximum file size",
+  "자동 (제한 없음)": "Automatic (no limit)",
+  "직접 입력": "Custom",
+  "예상 파일 용량": "Estimated size",
+  "실제 파일 용량": "File size",
+  "정밀 계산 중": "Measuring",
+  "파일 복사 검증 실패": "Could not verify the saved file",
+  "1~100,000 MB 사이의 정수를 입력하세요.": "Enter a whole number from 1 to 100,000 MB.",
   "미디어 가져오기": "Import media",
   "끝 {} · I로 시작 지점": "End {} · press I to set the start",
   "영상으로 내보내려면 클립을 추가하세요. 자막만 저장하려면 SRT 내보내기를 사용하세요.": "Add a clip to export a video. To save captions alone, use Export SRT.",

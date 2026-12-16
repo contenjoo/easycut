@@ -498,6 +498,51 @@ enum SelfTest {
     }
 
     static func runAsync(_ dir: URL) async throws {
+        if ProcessInfo.processInfo.environment["EASYCUT_SELFTEST_ONLY"] == "export-limit" {
+            let source = try await MediaProbe.probe(dir.appendingPathComponent("fixture.mp4"))
+            var p = Project()
+            p.assets = [source]
+            p.canvasWidth = 1280
+            p.canvasHeight = 720
+            p.insert(asset: source, track: 0, at: 0)
+            check(ExportLimit(mb: 0) == nil && ExportLimit(mb: 100001) == nil, "잘못된 용량 제외")
+            let mb = Int(ProcessInfo.processInfo.environment["EASYCUT_TEST_MB"] ?? "1") ?? 1
+            let cap = ExportLimit(mb: mb)
+            let maxBytes = Double(cap?.bytes ?? Int.max)
+            for f in [ExportFormat.mp4H264, .mp4HEVC, .m4a] {
+                let request = ExportEstimate(project: p, format: f, size: p.canvasSize, captions: true, limit: cap)
+                let automatic = await AutomaticExport()
+                let stale = ExportEstimate(project: p, format: f, size: p.canvasSize, captions: false, limit: cap)
+                let initial = await automatic.readout(for: request)
+                check(!initial.exact && initial.bytes > 0 && initial.bytes <= maxBytes,
+                      "즉시 예상 용량 표시 · \(ExportEstimate.display(initial.bytes))")
+                await automatic.schedule(stale)
+                await automatic.schedule(request)
+                let dest = dir.appendingPathComponent("test-\(mb)-\(f).\(f.ext)")
+                try Data("old".utf8).write(to: dest)
+                let exact = try await automatic.result(for: request)
+                let reused = try await automatic.result(for: request)
+                let final = await automatic.readout(for: request)
+                let changed = await automatic.readout(for: stale)
+                check(final.exact && final.bytes == Double(exact.bytes) && !changed.exact,
+                      "완료 시 실측값으로 교체 · 설정 변경 시 이전 실측값 제외")
+                let displayed = await automatic.bytes
+                check(exact === reused && displayed == exact.bytes, "설정 변경 후 자동 계산 파일 재사용")
+                try await exact.save(to: dest)
+                let result = try await MediaProbe.probe(dest)
+                let bytes = try ExportLimit.count(dest)
+                check(bytes == exact.bytes, "정밀 계산과 저장 용량 일치")
+                await automatic.reset()
+                let repeatValue = await automatic.readout(for: request)
+                check(!repeatValue.exact && repeatValue.bytes == Double(bytes), "같은 설정의 이전 실측값으로 첫 예상")
+                print(String(format: "첫 예상 오차 %.1f%%", abs(initial.bytes / Double(bytes) - 1) * 100))
+                let cleared = await automatic.bytes == nil
+                check(cleared, "닫을 때 계산 상태 초기화")
+                check(Double(bytes) <= maxBytes && abs(result.duration - p.duration) < 0.15 && result.hasAudio,
+                      "\(f) · \(bytes) bytes · \(result.duration)초")
+            }
+            return
+        }
         if ProcessInfo.processInfo.environment["EASYCUT_SELFTEST_ONLY"] == "data-safety" {
             await testDataSafety(dir)
             return
