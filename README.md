@@ -4,9 +4,9 @@
 
 쉬운 컷 편집 + 음성 인식(STT) 대본 편집 + 자막 + AI 편집을 한 앱에 담은 Mac·Windows 설치형 영상 편집기입니다. macOS 1.13.0·Windows 0.7.0부터 원하는 내용을 설명해 애니메이션·설명·홍보 영상을 만들고 타임라인에서 편집할 수 있습니다.
 
-**[⬇︎ Mac 1.21.0 내려받기](https://github.com/contenjoo/easycut/releases/download/v1.21.0/EasyCut-1.21.0.dmg)** · [소개 페이지](https://contenjoo.github.io/easycut/)
+**[⬇︎ Mac 1.22.0 내려받기](https://github.com/contenjoo/easycut/releases/download/v1.22.0/EasyCut-1.22.0.dmg)** · [소개 페이지](https://contenjoo.github.io/easycut/)
 
-윈도우 버전: [EasyCut for Windows 내려받기](https://github.com/contenjoo/easycut/releases/download/win-v0.14.0/EasyCut_0.14.0_x64-setup.exe) · [Windows 출시 소식](https://github.com/contenjoo/easycut/releases/tag/win-v0.14.0) · 소스는 [`windows/`](windows)
+윈도우 버전: [EasyCut for Windows 내려받기](https://github.com/contenjoo/easycut/releases/download/win-v0.15.0/EasyCut_0.15.0_x64-setup.exe) · [Windows 출시 소식](https://github.com/contenjoo/easycut/releases/tag/win-v0.15.0) · 소스는 [`windows/`](windows)
 
 Mac과 Windows의 **방송 스튜디오**에서 Google 계정으로 YouTube 방송을 예약하거나 바로 송출할 수 있습니다. 화면과 카메라의 위치, 크기, 앞뒤 순서를 조절하세요. 방송 중 전환한 장면은 녹화가 끝나면 편집기에 구간별로 들어옵니다. [계정 연결 및 방송 안내](docs/youtube-studio.html)
 
@@ -31,7 +31,7 @@ https://github.com/user-attachments/assets/c82c022a-1c3b-4895-94b8-a49f6609b6f9
 
 **M1 이상 Apple Silicon Mac, macOS 14 이상**이 필요합니다.
 
-1. [EasyCut-1.21.0.dmg](https://github.com/contenjoo/easycut/releases/download/v1.21.0/EasyCut-1.21.0.dmg)를 받아 열고 EasyCut을 응용 프로그램 폴더로 끌어 놓습니다.
+1. [EasyCut-1.22.0.dmg](https://github.com/contenjoo/easycut/releases/download/v1.22.0/EasyCut-1.22.0.dmg)를 받아 열고 EasyCut을 응용 프로그램 폴더로 끌어 놓습니다.
 2. 처음 열 때 한 번: 프로젝트 자체 서명을 사용하고 Apple 공증을 받지 않아 경고가 뜨면 시스템 설정 › 개인정보 보호 및 보안 › **[그래도 열기]**
 3. 대본 탭에서 음성 인식을 실행하거나 미디어 탭에서 **링크로 가져오기**를 여세요. 다국어 Whisper Base 모델과 yt-dlp가 Mac 앱에 포함되어 있습니다.
 
@@ -40,7 +40,7 @@ AI 편집은 선택 기능입니다. AI 탭에서 **[Claude로 로그인]** 또�
 
 ### Windows
 
-**Windows 10/11 64비트**에서 [EasyCut_0.14.0_x64-setup.exe](https://github.com/contenjoo/easycut/releases/download/win-v0.14.0/EasyCut_0.14.0_x64-setup.exe)를 실행합니다. 상단 **영상 만들기**에서 새 영상을 제작할 수 있습니다. 영상 만들기는 기본으로 HyperFrames를 사용합니다. Windows에서는 설치본에 포함된 Node와 렌더링 패키지, 시스템의 Edge 또는 Chrome을 사용합니다.
+**Windows 10/11 64비트**에서 [EasyCut_0.15.0_x64-setup.exe](https://github.com/contenjoo/easycut/releases/download/win-v0.15.0/EasyCut_0.15.0_x64-setup.exe)를 실행합니다. 상단 **영상 만들기**에서 새 영상을 제작할 수 있습니다. 영상 만들기는 기본으로 HyperFrames를 사용합니다. Windows에서는 설치본에 포함된 Node와 렌더링 패키지, 시스템의 Edge 또는 Chrome을 사용합니다.
 
 ## 소스에서 빌드
 
@@ -77,6 +77,7 @@ AI 편집은 선택 기능입니다. AI 탭에서 **[Claude로 로그인]** 또�
 | AI로 새 영상 만들기 (Mac·Windows) | 상단 **영상 만들기**에서 설명·화면비·길이 입력 → 제작 지침 자동 선택 → 미리보기 4장 확인 → MP4 렌더링 → 타임라인에 추가. Claude·GPT의 구독 로그인 또는 API 키, Gemini API 키 중 선택 |
 | AI 앱 연결(MCP) | Claude Code / Claude 데스크톱 / Codex에서 앱을 직접 조작 |
 | 내보내기 | MP4(H.264/HEVC), MOV(ProRes), 오디오(M4A), 4K/1080p/720p/480p, SRT 동시 저장, 장면 PNG 저장 |
+| 파일 용량 | 내보내기 창에 예상 용량이 바로 표시됩니다. 자동 계산이 끝나면 실제 크기가 표시되며 같은 설정으로 저장할 때는 임시 파일을 그대로 사용합니다. MP4와 M4A는 최대 용량을 MB 단위로 지정할 수 있습니다. |
 | 프로젝트 | `.easycut` 파일 저장/열기, 무제한에 가까운 실행 취소(300단계), **실시간 자동 저장**(저장 전 새 프로젝트는 복구용으로 보관 → 다음 실행 때 복구) |
 | 영어 지원 | macOS 언어가 한국어가 아니면 영어로 표시. EasyCut › 언어 / Language에서 바꿀 수 있음(다시 시작하면 적용) |
 | 자동 업데이트 | 켤 때 GitHub에 새 버전이 있으면 알려 주고, [업데이트]를 누르면 받아서 바꾼 뒤 다시 실행 (EasyCut › 업데이트 확인…) |

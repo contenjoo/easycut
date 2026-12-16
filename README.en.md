@@ -4,9 +4,9 @@
 
 EasyCut is a Mac and Windows video editor that puts simple cut editing, transcript-based editing with speech recognition (STT), captions, screen & face recording and AI editing in one app. From macOS 1.13.0 and Windows 0.7.0, describe an animation, explainer or promo video, review its sample frames, then render it and continue editing on the timeline.
 
-**[⬇︎ Download Mac 1.21.0](https://github.com/contenjoo/easycut/releases/download/v1.21.0/EasyCut-1.21.0.dmg)** · [Website](https://contenjoo.github.io/easycut/)
+**[⬇︎ Download Mac 1.22.0](https://github.com/contenjoo/easycut/releases/download/v1.22.0/EasyCut-1.22.0.dmg)** · [Website](https://contenjoo.github.io/easycut/)
 
-Windows: [download EasyCut for Windows](https://github.com/contenjoo/easycut/releases/download/win-v0.14.0/EasyCut_0.14.0_x64-setup.exe) · [Windows release notes](https://github.com/contenjoo/easycut/releases/tag/win-v0.14.0) · source in [`windows/`](windows)
+Windows: [download EasyCut for Windows](https://github.com/contenjoo/easycut/releases/download/win-v0.15.0/EasyCut_0.15.0_x64-setup.exe) · [Windows release notes](https://github.com/contenjoo/easycut/releases/tag/win-v0.15.0) · source in [`windows/`](windows)
 
 Open **Broadcast Studio** on Mac or Windows to connect your YouTube channel, schedule a broadcast or go live. Move, resize and reorder the screen and camera, then continue editing each scene in the timeline after recording. [Studio guide](docs/youtube-studio.html)
 
@@ -33,7 +33,7 @@ The Mac app follows your macOS language: English on English (and any non-Korean)
 
 Requires an **Apple Silicon Mac (M1 or later) with macOS 14 or later**.
 
-1. Download [EasyCut-1.21.0.dmg](https://github.com/contenjoo/easycut/releases/download/v1.21.0/EasyCut-1.21.0.dmg), open it and drag EasyCut into the Applications folder.
+1. Download [EasyCut-1.22.0.dmg](https://github.com/contenjoo/easycut/releases/download/v1.22.0/EasyCut-1.22.0.dmg), open it and drag EasyCut into the Applications folder.
 2. The first time only: the app is not notarized, so if macOS warns you, go to System Settings › Privacy & Security and click **Open Anyway**.
 3. Start transcription in the Transcript tab or open **Import from Link** in the Media tab. The Mac app includes the multilingual Whisper Base model and yt-dlp.
 
@@ -44,7 +44,7 @@ Updates are automatic from 1.3.0 on: when a new version is released, the app tel
 
 ### Windows
 
-Run [EasyCut_0.14.0_x64-setup.exe](https://github.com/contenjoo/easycut/releases/download/win-v0.14.0/EasyCut_0.14.0_x64-setup.exe) on **Windows 10/11 64-bit**. Start a new video from **Create a Video** in the toolbar. Video creation defaults to HyperFrames. The Windows installer includes Node and the rendering packages and uses the system Edge or Chrome browser.
+Run [EasyCut_0.15.0_x64-setup.exe](https://github.com/contenjoo/easycut/releases/download/win-v0.15.0/EasyCut_0.15.0_x64-setup.exe) on **Windows 10/11 64-bit**. Start a new video from **Create a Video** in the toolbar. Video creation defaults to HyperFrames. The Windows installer includes Node and the rendering packages and uses the system Edge or Chrome browser.
 
 ## Build from source
 
@@ -81,6 +81,7 @@ Needs Xcode Command Line Tools (Swift 5.10+), `cmake` (`brew install cmake`) and
 | Make a new video with AI (Mac and Windows) | Open **Create a Video**, describe the result, review four frames, render an MP4, and add it to the timeline. Choose Claude or GPT subscription sign-in/API keys, or a Gemini API key; production guidance is selected for the brief automatically |
 | AI app connection (MCP) | Control the app directly from Claude Code / Claude Desktop / Codex |
 | Export | MP4 (H.264/HEVC), MOV (ProRes), audio (M4A), 4K/1080p/720p/480p, SRT alongside, save the current frame as PNG |
+| File size | See an estimate immediately, followed by the measured size once background encoding finishes. Saving with the same settings reuses the temporary file. MP4 and M4A support size limits in MB. |
 | Projects | Save/open `.easycut` files, up to 300 undo steps, **live auto-save** (unsaved new projects are kept for recovery at the next launch) |
 | Auto update | Tells you at launch when GitHub has a new version and installs it with one click |
 
