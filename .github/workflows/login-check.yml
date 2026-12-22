@@ -19,6 +19,7 @@ jobs:
         shell: pwsh
         run: |
           npm install --prefix "$env:RUNNER_TEMP/ui" --no-save playwright-core
+          npm ci --prefix windows/app --ignore-scripts
           node windows/app/scripts/prepare-camera-backgrounds.mjs
           cargo build --locked --manifest-path windows/Cargo.toml -p easycut-windows --features tauri/custom-protocol
       - name: Click both sign-in buttons without signing in
