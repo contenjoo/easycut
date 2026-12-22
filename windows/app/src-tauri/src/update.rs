@@ -82,7 +82,7 @@ pub fn check() -> Result<Value, String> {
     pick_release(&list, CURRENT)
 }
 
-fn sha256_hex(path: &std::path::Path) -> Result<String, String> {
+pub(crate) fn sha256_hex(path: &std::path::Path) -> Result<String, String> {
     use sha2::{Digest, Sha256};
     let mut f = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut h = Sha256::new();

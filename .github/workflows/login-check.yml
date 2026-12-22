@@ -5,32 +5,22 @@ on:
 permissions:
   contents: read
 jobs:
-  released-windows:
+  candidate-windows:
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install verified public release on the empty runner
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows
+      - name: Build QA executable without bundling or publishing
         shell: pwsh
         run: |
-          $setup = "$env:RUNNER_TEMP/EasyCut.exe"
-          curl.exe -fsSL --retry 3 https://github.com/contenjoo/easycut/releases/download/win-v0.15.0/EasyCut_0.15.0_x64-setup.exe -o $setup
-          if ((Get-FileHash $setup).Hash -ne "770fab5ca16a0aaae5412a4aefa5332fa86101b481f22a4f7bd95e665f8c8815") { throw "Incorrect release" }
-          if ((Start-Process $setup -ArgumentList /S -Wait -PassThru).ExitCode) { throw "Install failed" }
           npm install --prefix "$env:RUNNER_TEMP/ui" --no-save playwright-core
-      - name: Isolate first-run installer failure using a verified preinstalled Claude
-        shell: pwsh
-        run: |
-          $base = "https://downloads.claude.ai/claude-code-releases"
-          $version = (curl.exe -fsSL --retry 3 "$base/latest").Trim()
-          if ($version -notmatch '^[0-9]+[.][0-9]+[.][0-9]+$') { throw "Invalid version" }
-          $manifest = curl.exe -fsSL --retry 3 "$base/$version/manifest.json" | ConvertFrom-Json
-          New-Item -ItemType Directory -Force "$HOME/.local/bin" | Out-Null
-          $cli = "$HOME/.local/bin/claude.exe"
-          curl.exe -fsSL --retry 3 "$base/$version/win32-x64/claude.exe" -o $cli
-          if ((Get-FileHash $cli).Hash -ne $manifest.platforms.'win32-x64'.checksum) { throw "Checksum mismatch" }
+          node windows/app/scripts/prepare-camera-backgrounds.mjs
+          cargo build --locked --manifest-path windows/Cargo.toml -p easycut-windows --features tauri/custom-protocol
       - name: Click both sign-in buttons without signing in
         shell: pwsh
         run: |
@@ -44,10 +34,5 @@ jobs:
             $key.Close()
           }
           Start-Process "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe" -ArgumentList "--no-first-run --no-default-browser-check about:blank"
-          Start-Process "$env:LOCALAPPDATA/EasyCut/easycut-windows.exe"
+          Start-Process "$PWD/windows/target/debug/easycut-windows.exe"
           node windows/app/tests/login-native.cjs
-          $result = $LASTEXITCODE
-          if (!(Test-Path "$HOME/.local/bin/claude.exe")) {
-            curl.exe -Ls -o NUL -w "Claude installer HTTP %{http_code}" https://claude.ai/install.ps1
-          }
-          exit $result

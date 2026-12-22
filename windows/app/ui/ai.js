@@ -115,10 +115,17 @@ function header() {
 }
 
 function loginButtons() {
+  const busy = working(A.agents.codex) || working(A.agents.claude);
   const row = (p, title, note, icon) => {
     const st = A.agents[p] || {};
+    const ready = st.state === "ready";
+    const active = ready && A.settings.backend === (p === "codex" ? "codex" : "plan");
+    if (ready) {
+      title = p === "codex" ? "ChatGPT" : "Claude";
+      note = active ? "연결됨 · 사용 중" : "연결됨 · 이 계정 사용";
+    }
     const badge = working(st) ? `<span class="spin"></span>` : st.state === "ready" ? `<span class="ok">✔</span>` : "";
-    let extra = "";
+    let extra = ready ? `<button class="mini" data-login="${p}" data-reauth ${busy ? "disabled" : ""}>${L("다시 로그인")}</button>` : "";
     if (working(st)) {
       const msg = L(st.message || "");
       extra = `<div class="hint row">${esc(msg)}<span class="spacer"></span>${
@@ -128,7 +135,7 @@ function loginButtons() {
     } else if (st.state === "failed") {
       extra = `<div class="hint warn">${esc(L(st.message || ""))}</div>`;
     }
-    return `<div class="ai-login"><button class="big" data-login="${p}" ${working(st) ? "disabled" : ""}>
+    return `<div class="ai-login"><button class="big" data-login="${p}" ${busy || active ? "disabled" : ""}>
         <span class="ic">${icon}</span><span class="tx"><b>${L(title)}</b><small>${L(note)}</small></span>${badge}</button>${extra}</div>`;
   };
   return row("claude", "Claude로 로그인", "Pro/Max 구독", "✨") + row("codex", "ChatGPT로 로그인", "Plus/Pro 구독 · Codex", "💬");
@@ -215,7 +222,7 @@ function render() {
     const busy = A.busy ? `<div class="row busy"><span class="spin"></span><span class="hint">${esc(L(A.status || "생각 중…"))}</span><span class="spacer"></span><button class="mini" id="ai-stop">${L("중지")}</button></div>` : "";
     const provider = b === "codex" ? "codex" : "claude";
     const login = A.agents.needsLogin ? `<div class="ai-needs"><span>🔑 ${working(A.agents[provider]) ? esc(L(A.agents[provider].message)) : L(provider === "codex" ? "ChatGPT 로그인이 필요합니다" : "Claude 로그인이 필요합니다")}</span>
-        <span class="spacer"></span><button class="mini" data-login="${provider}" ${working(A.agents[provider]) ? "disabled" : ""}>${L("로그인")}</button></div>` : "";
+        <span class="spacer"></span><button class="mini" data-login="${provider}" data-reauth ${working(A.agents[provider]) ? "disabled" : ""}>${L("로그인")}</button></div>` : "";
     body = `<div class="ai-chat" id="ai-chat">${b === "gemini" ? `<p class="hint">${L("Gemini 무료 한도 사용 · 대본과 편집 정보가 Google에 전송됩니다. 결제 연결 여부에 따라 비용이 발생할 수 있습니다.")}</p>` : ""}${examples}${A.items.map(bubble).join("")}${busy}</div>${login}
       <div class="ai-input"><textarea id="ai-input" rows="2" placeholder="${L("무엇을 편집할까요? (Enter로 보내기, Shift+Enter 줄바꿈)")}"></textarea>
       <button class="primary" id="ai-send" ${A.busy ? "disabled" : ""}>↑</button></div>
@@ -261,7 +268,7 @@ function wire() {
   q("#ai-think").onchange = (e) => saveSettings({ showThinking: e.target.checked });
   q("#ai-clear").onclick = () => invoke("ai_reset");
   q("#ai-connect").onclick = connectDialog;
-  root.querySelectorAll("[data-login]").forEach((b) => (b.onclick = () => login(b.dataset.login)));
+  root.querySelectorAll("[data-login]").forEach((b) => (b.onclick = () => login(b.dataset.login, b.hasAttribute("data-reauth"))));
   root.querySelectorAll("[data-cancel-login]").forEach((b) => (b.onclick = () => invoke("ai_cancel_login")));
   root.querySelectorAll("[data-reopen]").forEach((b) => (b.onclick = () => openUrl(A.agents.loginUrl)));
   root.querySelectorAll("[data-ex]").forEach((b) => (b.onclick = () => sendAI(b.dataset.ex)));
@@ -286,9 +293,9 @@ function wire() {
   }
 }
 
-async function login(provider) {
+async function login(provider, reauthenticate = false) {
   try {
-    A.agents = await invoke("ai_connect", { provider });
+    A.agents = await invoke("ai_connect", { provider, reauthenticate });
     render();
   } catch (e) {
     toastFn(L(String(e)));
@@ -315,7 +322,7 @@ export async function connectDialog() {
     const step = (key, title) => `<div class="row"><span>${links[key] ? "✅" : "⚪"}</span><span style="flex:1">${L(title)}</span>
       <button class="mini" data-link="${key}" ${key === "code" && !links.claudeInstalled || key === "codex" && !links.codexInstalled ? "disabled" : ""}>${L(links[key] ? "다시 연결" : "연결하기")}</button></div>`;
     modalBox.innerHTML = `<h2>✨ ${L("AI 계정 연결")}</h2>
-      <p class="hint">${L("버튼 하나로 로그인하면 끝입니다. 필요한 프로그램 설치와 연결은 앱이 알아서 합니다.")}</p>
+      <p class="hint">${L("ChatGPT 또는 Claude를 선택하세요. 처음 연결하면 기본 브라우저에서 로그인합니다. 이미 연결된 계정은 바로 사용할 수 있습니다.")}</p>
       <fieldset><legend>${L("앱 안에서 AI 편집 (AI 탭)")}</legend>
         ${loginButtons()}
         <details><summary class="hint">${L("OpenAI API 키로 로그인 (구독 대신)")}</summary>
@@ -328,7 +335,7 @@ export async function connectDialog() {
       </fieldset>
       ${msg ? `<p class="note">${esc(L(msg))}</p>` : ""}
       <div class="btns"><button class="primary" id="cn-close">${L("닫기")}</button></div>`;
-    modalBox.querySelectorAll("[data-login]").forEach((b) => (b.onclick = async () => { await login(b.dataset.login); draw(); }));
+    modalBox.querySelectorAll("[data-login]").forEach((b) => (b.onclick = async () => { await login(b.dataset.login, b.hasAttribute("data-reauth")); draw(); }));
     modalBox.querySelectorAll("[data-cancel-login]").forEach((b) => (b.onclick = () => invoke("ai_cancel_login")));
     modalBox.querySelectorAll("[data-reopen]").forEach((b) => (b.onclick = () => openUrl(A.agents.loginUrl)));
     modalBox.querySelector("#oa-go").onclick = async () => {

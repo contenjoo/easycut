@@ -1220,9 +1220,9 @@ async fn ai_refresh_agents(app: AppHandle) -> Res<Value> {
 }
 
 #[tauri::command]
-async fn ai_connect(app: AppHandle, provider: String) -> Res<Value> {
+async fn ai_connect(app: AppHandle, provider: String, reauthenticate: Option<bool>) -> Res<Value> {
     let a2 = app.clone();
-    tauri::async_runtime::spawn_blocking(move || ai::connect(&a2, provider == "codex")).await.map_err(|e| e.to_string())??;
+    tauri::async_runtime::spawn_blocking(move || ai::connect(&a2, provider == "codex", reauthenticate.unwrap_or(false))).await.map_err(|e| e.to_string())??;
     Ok(ai::agents_json(&app))
 }
 
