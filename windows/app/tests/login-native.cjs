@@ -11,16 +11,21 @@ function visible(provider) {
     Add-Type -AssemblyName UIAutomationTypes
     $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Edit)
     foreach ($p in Get-Process -Name msedge,chrome,firefox -ErrorAction SilentlyContinue | Where-Object {$_.MainWindowHandle -ne 0}) {
+      if ($p.MainWindowTitle -match 'PROVIDER') {Write-Output 'title';exit 0}
       $w=[System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
       foreach ($el in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants,$cond)) {
         $v=$el.GetCurrentPropertyValue([System.Windows.Automation.ValuePattern]::ValueProperty)
         if (!$el.Current.IsOffscreen -and $v -match '^(https://)?(HOSTS)(/|$)') {Write-Output 'opened';exit 0}
       }
     }
+    Get-Process -Name msedge,chrome,firefox -ErrorAction SilentlyContinue | Where-Object {$_.MainWindowHandle -ne 0} | ForEach-Object {Write-Output $_.ProcessName}
     Write-Output 'waiting';exit 0
-  `.replace('HOSTS', hosts);
-  return execFileSync('powershell.exe', ['-NoProfile','-Command',script],
-    { encoding:'utf8', timeout:10000, stdio:'pipe' }).trim() === 'opened';
+  `.replace('HOSTS', hosts).replace('PROVIDER',provider==='codex'?'OpenAI|ChatGPT':'Claude');
+  const result = execFileSync('powershell.exe', ['-NoProfile','-Command',script],
+    { encoding:'utf8', timeout:10000, stdio:'pipe' }).trim();
+  if (result === 'opened' || result === 'title') { console.log('Browser evidence', result); return true; }
+  console.log('Browser process', result);
+  return false;
 }
 let stage = 'editor';
 (async () => {
@@ -51,10 +56,21 @@ let stage = 'editor';
           : row.querySelector('.ok') ? 'already signed in' : 'idle';
       }, provider);
       if (last !== status) { console.log(provider,status); last=status; }
-      if (status==='failed' || status==='already signed in') break;
+      if (status==='failed') {
+        console.log('Failure category',await page.evaluate(() => {
+          const msg = document.querySelector('#modal-box .warn')?.textContent || '';
+          return ['403','404','429','Forbidden','blocked','SSL','설치','install','로그인','login'].find(x=>msg.includes(x)) || 'other';
+        }));
+        break;
+      }
+      if (status==='already signed in') break;
       if (i%3===0 && (status.includes('browser') || status.includes('link') || i>=10)) {
         if (visible(provider)) { opened=true; break; }
-        if (i>45 && status.includes('link')) break;
+        if (i===12 && status.includes('link')) {
+          console.log('Trying reopen');
+          await page.click('#modal-box [data-reopen]');
+        }
+        if (i>27 && status.includes('link')) break;
       }
     }
     console.log(provider, opened ? 'PASS provider visible in system browser' : 'FAIL no provider page observed');

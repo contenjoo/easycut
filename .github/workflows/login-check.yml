@@ -32,5 +32,11 @@ jobs:
             $key.SetValue("easycut-windows.exe", $entry.Value)
             $key.Close()
           }
+          Start-Process "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe" -ArgumentList "--no-first-run --no-default-browser-check about:blank"
           Start-Process "$env:LOCALAPPDATA/EasyCut/easycut-windows.exe"
           node windows/app/tests/login-native.cjs
+          $result = $LASTEXITCODE
+          if (!(Test-Path "$HOME/.local/bin/claude.exe")) {
+            curl.exe -Ls -o NUL -w "Claude installer HTTP %{http_code}" https://claude.ai/install.ps1
+          }
+          exit $result
