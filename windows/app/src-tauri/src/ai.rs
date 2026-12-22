@@ -862,6 +862,10 @@ pub fn run(bin: &Path, args: &[&str], stdin: Option<&str>, timeout: Duration) ->
     (code, o.join().unwrap_or_default() + &e.join().unwrap_or_default())
 }
 
+fn provider_logged_in(codex: bool) -> bool {
+    if codex { codex_logged_in() } else { claude_logged_in() }
+}
+
 fn claude_logged_in() -> bool {
     let Some(bin) = claude_binary() else { return false };
     let (code, out) = run(&bin, &["auth", "status", "--json"], None, Duration::from_secs(30));
@@ -904,13 +908,16 @@ fn set_state(app: &AppHandle, codex: bool, s: AgentState) {
 }
 
 pub fn refresh_agents(app: &AppHandle) {
-    let c = if claude_binary().is_none() { AgentState::NotInstalled } else if claude_logged_in() { AgentState::Ready } else { AgentState::LoggedOut };
-    let x = if codex_binary().is_none() { AgentState::NotInstalled } else if codex_logged_in() { AgentState::Ready } else { AgentState::LoggedOut };
-    if !matches!(*agent_state(app, false).lock().unwrap(), AgentState::Working(_)) {
-        *agent_state(app, false).lock().unwrap() = c;
-    }
-    if !matches!(*agent_state(app, true).lock().unwrap(), AgentState::Working(_)) {
-        *agent_state(app, true).lock().unwrap() = x;
+    for codex in [false, true] {
+        let state = agent_state(app, codex);
+        let before = state.lock().unwrap().clone();
+        if matches!(before, AgentState::Working(_)) { continue; }
+        let installed = if codex { codex_binary() } else { claude_binary() };
+        let next = if installed.is_none() { AgentState::NotInstalled }
+            else if provider_logged_in(codex) { AgentState::Ready }
+            else { AgentState::LoggedOut };
+        let mut current = state.lock().unwrap();
+        if *current == before { *current = next; }
     }
     emit_agents(app);
 }
@@ -933,7 +940,7 @@ fn connect_inner(app: &AppHandle, codex: bool, subscription: bool, reauthenticat
             set_state(app, codex, AgentState::Working(if codex { "Codex 설치 중…" } else { "Claude Code 설치 중…" }.into()));
             if codex { install_codex()? } else { install_claude()? }
         }
-        if !reauthenticate && (if subscription { subscription_logged_in(codex) } else if codex { codex_logged_in() } else { claude_logged_in() }) {
+        if !reauthenticate && (if subscription { subscription_logged_in(codex) } else { provider_logged_in(codex) }) {
             return Ok(());
         }
         set_state(app, codex, AgentState::Working("브라우저에서 로그인을 마쳐 주세요…".into()));
@@ -954,7 +961,11 @@ fn connect_inner(app: &AppHandle, codex: bool, subscription: bool, reauthenticat
             Ok(())
         }
         Err(e) => {
-            set_state(app, codex, AgentState::Failed(e.clone()));
+            if reauthenticate && provider_logged_in(codex) {
+                set_state(app, codex, AgentState::Ready);
+            } else {
+                set_state(app, codex, AgentState::Failed(e.clone()));
+            }
             Err(e)
         }
     }
@@ -1010,7 +1021,7 @@ fn login(app: &AppHandle, codex: bool, subscription: bool, reauthenticate: bool)
         }
         // Reauthentication must not accept the previous session as a new login.
         if (!reauthenticate || exited.is_some()) &&
-            (if subscription { subscription_logged_in(codex) } else if codex { codex_logged_in() } else { claude_logged_in() }) {
+            (if subscription { subscription_logged_in(codex) } else { provider_logged_in(codex) }) {
             break Ok(());
         }
         if Instant::now() > deadline {

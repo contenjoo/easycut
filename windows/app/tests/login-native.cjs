@@ -66,18 +66,17 @@ let stage = 'editor';
       if (status==='already signed in') break;
       if (i%3===0 && (status.includes('browser') || status.includes('link') || i>=10)) {
         if (visible(provider)) { opened=true; break; }
-        if (i===12 && status.includes('link')) {
-          console.log('Trying reopen');
-          await page.click('#modal-box [data-reopen]');
-        }
         if (i>27 && status.includes('link')) break;
       }
     }
     console.log(provider, opened ? 'PASS provider visible in system browser' : 'FAIL no provider page observed');
     if (!opened) failed=true;
     const cancel = page.locator('#modal-box [data-cancel-login]').first();
-    if (await cancel.isVisible()) await cancel.click();
-    await sleep(4000);
+    if (await cancel.isVisible()) {
+      await cancel.click();
+      await cancel.waitFor({state:'hidden'});
+      console.log(provider, 'PASS cancel returned control');
+    }
   }
   await page.click('#cn-close');
   process.exit(failed ? 1 : 0);
