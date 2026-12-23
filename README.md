@@ -6,7 +6,7 @@
 
 **[⬇︎ Mac 1.22.1 내려받기](https://github.com/contenjoo/easycut/releases/download/v1.22.1/EasyCut-1.22.1.dmg)** · [소개 페이지](https://contenjoo.github.io/easycut/)
 
-윈도우 버전: [EasyCut for Windows 내려받기](https://github.com/contenjoo/easycut/releases/download/win-v0.15.1/EasyCut_0.15.1_x64-setup.exe) · [Windows 출시 소식](https://github.com/contenjoo/easycut/releases/tag/win-v0.15.1) · 소스는 [`windows/`](windows)
+윈도우 버전: [EasyCut for Windows 내려받기](https://github.com/contenjoo/easycut/releases/download/win-v0.15.2/EasyCut_0.15.2_x64-setup.exe) · [Windows 출시 소식](https://github.com/contenjoo/easycut/releases/tag/win-v0.15.2) · 소스는 [`windows/`](windows)
 
 Mac과 Windows의 **방송 스튜디오**에서 Google 계정으로 YouTube 방송을 예약하거나 바로 송출할 수 있습니다. 화면과 카메라의 위치, 크기, 앞뒤 순서를 조절하세요. 방송 중 전환한 장면은 녹화가 끝나면 편집기에 구간별로 들어옵니다. [계정 연결 및 방송 안내](docs/youtube-studio.html)
 
@@ -40,7 +40,7 @@ AI 편집은 선택 기능입니다. AI 탭의 **계정 연결**에서 **Claude�
 
 ### Windows
 
-**Windows 10/11 64비트**에서 [EasyCut_0.15.1_x64-setup.exe](https://github.com/contenjoo/easycut/releases/download/win-v0.15.1/EasyCut_0.15.1_x64-setup.exe)를 실행합니다. 상단 **영상 만들기**에서 새 영상을 제작할 수 있습니다. 영상 만들기는 기본으로 HyperFrames를 사용합니다. Windows에서는 설치본에 포함된 Node와 렌더링 패키지, 시스템의 Edge 또는 Chrome을 사용합니다.
+**Windows 10/11 64비트**에서 [EasyCut_0.15.2_x64-setup.exe](https://github.com/contenjoo/easycut/releases/download/win-v0.15.2/EasyCut_0.15.2_x64-setup.exe)를 실행합니다. 상단 **영상 만들기**에서 새 영상을 제작할 수 있습니다. 영상 만들기는 기본으로 HyperFrames를 사용합니다. Windows에서는 설치본에 포함된 Node와 렌더링 패키지, 시스템의 Edge 또는 Chrome을 사용합니다.
 
 ## 소스에서 빌드
 

@@ -6,7 +6,7 @@ EasyCut is a Mac and Windows video editor that puts simple cut editing, transcri
 
 **[⬇︎ Download Mac 1.22.1](https://github.com/contenjoo/easycut/releases/download/v1.22.1/EasyCut-1.22.1.dmg)** · [Website](https://contenjoo.github.io/easycut/)
 
-Windows: [download EasyCut for Windows](https://github.com/contenjoo/easycut/releases/download/win-v0.15.1/EasyCut_0.15.1_x64-setup.exe) · [Windows release notes](https://github.com/contenjoo/easycut/releases/tag/win-v0.15.1) · source in [`windows/`](windows)
+Windows: [download EasyCut for Windows](https://github.com/contenjoo/easycut/releases/download/win-v0.15.2/EasyCut_0.15.2_x64-setup.exe) · [Windows release notes](https://github.com/contenjoo/easycut/releases/tag/win-v0.15.2) · source in [`windows/`](windows)
 
 Open **Broadcast Studio** on Mac or Windows to connect your YouTube channel, schedule a broadcast or go live. Move, resize and reorder the screen and camera, then continue editing each scene in the timeline after recording. [Studio guide](docs/youtube-studio.html)
 
@@ -44,7 +44,7 @@ Updates are automatic from 1.3.0 on: when a new version is released, the app tel
 
 ### Windows
 
-Run [EasyCut_0.15.1_x64-setup.exe](https://github.com/contenjoo/easycut/releases/download/win-v0.15.1/EasyCut_0.15.1_x64-setup.exe) on **Windows 10/11 64-bit**. Start a new video from **Create a Video** in the toolbar. Video creation defaults to HyperFrames. The Windows installer includes Node and the rendering packages and uses the system Edge or Chrome browser.
+Run [EasyCut_0.15.2_x64-setup.exe](https://github.com/contenjoo/easycut/releases/download/win-v0.15.2/EasyCut_0.15.2_x64-setup.exe) on **Windows 10/11 64-bit**. Start a new video from **Create a Video** in the toolbar. Video creation defaults to HyperFrames. The Windows installer includes Node and the rendering packages and uses the system Edge or Chrome browser.
 
 ## Build from source
 
