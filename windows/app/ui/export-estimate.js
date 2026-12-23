@@ -27,3 +27,20 @@ export function displayBytes(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(2) + " MB";
   return Math.max(1, Math.round(n / 1000)) + " KB";
 }
+
+export function showExportProgress(box, job, L) {
+  const el = box.querySelector("#e-status");
+  const pr = box.querySelector("#e-pr");
+  if (!el) return;
+  if (!pr) {
+    el.textContent = L("정밀 계산 중") + " " + Math.min(99, Math.floor(job.value * 100)) + "%";
+    return;
+  }
+  if (job.saving) {
+    pr.removeAttribute("value");
+    el.textContent = L("저장 중…");
+  } else {
+    pr.value = Math.min(0.99, job.value ?? 0);
+    el.textContent = job.value == null ? L("준비 중…") : L("내보내는 중…") + " " + Math.floor(pr.value * 100) + "%";
+  }
+}

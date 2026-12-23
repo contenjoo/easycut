@@ -419,30 +419,84 @@ pub fn render(p: &Project, opts: &Options, budget: Option<u64>, progress: impl F
         .spawn()
         .map_err(|e| format!("ffmpeg 실행 실패: {e}"))?;
     tools::tie_to_app(&child);
-    let stdout = child.stdout.take().unwrap();
-    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-        if let Some(us) = line.strip_prefix("out_time_us=").and_then(|v| v.parse::<f64>().ok()) {
-            progress((us / 1e6 / total).clamp(0.0, 0.99));
-        }
-        if cancel() {
-            let _ = child.kill();
-            break;
-        }
-    }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    let result = monitor_encoder(&mut child, total, &progress, &cancel);
     let _ = std::fs::remove_dir_all(&work);
     if cancel() {
         let _ = std::fs::remove_file(&opts.path);
         return Err("내보내기를 취소했습니다.".into());
     }
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("내보내기 실패: {}", err.lines().rev().take(3).collect::<Vec<_>>().join(" / ")));
-    }
+    result?;
     if let Some(target) = audio_polish::loudness_target(p).filter(|_| opts.format != "png") {
         normalize_loudness(&ffmpeg, &opts.path, target)?;
     }
     progress(1.0);
+    Ok(())
+}
+
+// Keep both pipes flowing even before the first encoded frame. FFmpeg may
+// otherwise block writing diagnostics while the caller waits for progress.
+fn monitor_encoder(
+    child: &mut std::process::Child,
+    total: f64,
+    progress: impl Fn(f64),
+    cancel: impl Fn() -> bool,
+) -> Result<(), String> {
+    use std::io::Read;
+    use std::time::Duration;
+    let stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if let Some(us) = line.strip_prefix("out_time_us=").and_then(|v| v.parse::<u64>().ok()) {
+                if tx.send((us as f64 / 1e6 / total).min(0.99)).is_err() { break; }
+            }
+        }
+    });
+    let errors = std::thread::spawn(move || {
+        let mut buf = [0; 8192];
+        let mut tail = Vec::new();
+        loop {
+            match stderr.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    tail.extend_from_slice(&buf[..n]);
+                    tail.drain(..tail.len().saturating_sub(16384));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+        tail
+    });
+    let status = loop {
+        if cancel() {
+            let _ = child.kill();
+            break child.wait();
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) => {}
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err(e);
+            }
+        }
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(value) => progress(value),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => std::thread::sleep(Duration::from_millis(50)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    };
+    let _ = reader.join();
+    let tail = errors.join().unwrap_or_default();
+    if cancel() { return Err("내보내기를 취소했습니다.".into()); }
+    for value in rx { progress(value); }
+    if !status.map_err(|e| e.to_string())?.success() {
+        let err = String::from_utf8_lossy(&tail);
+        return Err(format!("내보내기 실패: {}", err.lines().rev().take(3).collect::<Vec<_>>().join(" / ")));
+    }
     Ok(())
 }
 

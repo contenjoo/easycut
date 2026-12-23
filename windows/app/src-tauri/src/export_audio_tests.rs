@@ -110,3 +110,27 @@ fn real_ffmpeg_audio_polish() {
     assert!(same.abs() < 0.6, "outside speech {same}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn encoder_drains_errors_before_progress_and_cancels_silent_input() {
+    use std::time::{Duration, Instant};
+    use std::cell::Cell;
+    let Some(ff) = ffmpeg() else { return };
+    let mut child = Command::new(&ff)
+        .args(["-loglevel", "debug", "-f", "lavfi", "-i", "testsrc2=s=32x32:r=30:d=10",
+               "-vf", "showinfo", "-progress", "pipe:1", "-f", "null", "-"])
+        .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let start = Instant::now();
+    let last = Cell::new(0.);
+    monitor_encoder(&mut child, 10., |v| last.set(v), || start.elapsed() > Duration::from_secs(15)).unwrap();
+    assert!(last.get() > 0.9);
+
+    let mut silent = Command::new(ff)
+        .args(["-v", "error", "-i", "pipe:0", "-f", "null", "-"])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let start = Instant::now();
+    let result = monitor_encoder(&mut silent, 1., |_| {}, || start.elapsed() >= Duration::from_millis(250));
+    assert!(result.unwrap_err().contains("취소"));
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(silent.try_wait().unwrap().is_some());
+}

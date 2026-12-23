@@ -1,4 +1,4 @@
-import { estimateBytes, displayBytes } from "./export-estimate.js";
+import { estimateBytes, displayBytes, showExportProgress } from "./export-estimate.js";
 import { naturalEditDialog } from "./natural-edit.js";
 import { renderClipEffects } from "./effect-controls.js";
 import { initFontBrowser } from "./font-browser.js";
@@ -660,11 +660,9 @@ async function exportDialog() {
   }
   const stopListening = await listen("export-measure", ({payload}) => {
     if (payload.token !== current?.token) return;
-    const pct = Math.min(99, Math.floor(payload.value * 100));
-    const el = box.querySelector("#e-status");
-    if (el) el.textContent = L("정밀 계산 중") + " " + pct + "%";
-    const pr = box.querySelector("#e-pr");
-    if (pr) pr.value = payload.value;
+    if (current.saving || current.measured) return;
+    current.value = payload.value;
+    showExportProgress(box, current, L);
   });
   const observer = new MutationObserver(() => {
     if (modal.classList.contains("hidden") || !box.querySelector("#e-go,#e-pr")) closePreview();
@@ -678,8 +676,10 @@ async function exportDialog() {
   }
   function begin(job) {
     if (!job.promise) {
+      job.value = null;
       job.promise = invoke("prepare_export", job.args);
       job.promise.then(bytes => {
+        job.measured = true;
         if (current !== job || !box.querySelector("#e-size")) return;
         box.querySelector("#e-size").textContent = L("실제 파일 용량") + " · " + displayBytes(bytes);
         box.querySelector("#e-status").textContent = "";
@@ -763,10 +763,13 @@ async function exportDialog() {
     clearTimeout(timer);
     box.innerHTML = `<h2>${L("내보내기")}</h2><progress id="e-pr" max="1" style="width:100%"></progress>
         <div class="row"><span id="e-status"></span><button id="e-stop">${L("취소")}</button></div>`;
+    showExportProgress(box, job, L);
     box.querySelector("#e-stop").onclick = () => { closePreview(); modal.classList.add("hidden"); };
     try {
       const measured = await begin(job);
       if (closed || job !== current) return;
+      job.saving = true;
+      showExportProgress(box, job, L);
       const saved = await invoke("save_export", {path, token:job.token, alsoSrt:o.srt});
       if (closed) return;
       if (saved !== measured) throw new Error(L("파일 복사 검증 실패"));
