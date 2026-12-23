@@ -2,7 +2,7 @@ import AVFoundation
 import CoreImage
 
 // Run from the checkout root:
-// swiftc -O Sources/EasyCut/Engine/{CameraBackground,CompositionBuilder,Compositor,StudioProgram,StudioBroadcast,StudioAudioMix,AudioPolish,MediaProbe,MediaConverter,MotionEffects}.swift Sources/EasyCut/Model/{Model,ClipEffects,TimelineOps,CaptionWords,TranscriptOps,StudioRecordingTimeline}.swift Tests/CameraBackgrounds/CameraBackgroundRegression.swift -o /tmp/easycut-camera-check && /tmp/easycut-camera-check
+// swiftc -O Sources/EasyCut/Engine/{CameraBackground,CompositionBuilder,Compositor,StudioProgram,StudioBroadcast,StudioAudioMix,AudioPolish,MediaProbe,SourceRates,MediaConverter,MotionEffects}.swift Sources/EasyCut/Model/{Model,ClipEffects,TimelineOps,CaptionWords,TranscriptOps,StudioRecordingTimeline}.swift Tests/CameraBackgrounds/CameraBackgroundRegression.swift -o /tmp/easycut-camera-check && /tmp/easycut-camera-check
 func L(_ string: String) -> String { string }
 enum Tools { static func find(_ name: String) -> String? { nil } }
 
