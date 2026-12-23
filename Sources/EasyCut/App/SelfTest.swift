@@ -136,7 +136,7 @@ enum SelfTest {
         for (w, h, extra) in [(320, 240, [:] as [String: Any]),
                               (1920, 1080, [AVVideoAverageBitRateKey: 12_000_000, AVVideoExpectedSourceFrameRateKey: 60,
                                             AVVideoMaxKeyFrameIntervalKey: 120, AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel])] {
-            await testMixedEncoderParts(root, w, h, extra, tagged: w == 1920)
+            for software in [[1], [1, 2]] { await testMixedEncoderParts(root, w, h, extra, tagged: w == 1920, software: software) }
         }
 
         // 2) 강제 종료: 마감된 구간(0~2초)만 남고, 쓰던 구간은 망가진 채 남는다
@@ -175,15 +175,16 @@ enum SelfTest {
         }
     }
 
-    /// 하드웨어 구간 2개 사이에 소프트웨어로 인코딩한 구간을 끼워 넣고 잇는다. 구간마다 밝기가 다르다.
-    static func testMixedEncoderParts(_ root: URL, _ w: Int, _ h: Int, _ extra: [String: Any], tagged: Bool) async {
+    /// 구간 3개 중 `software`번째를 소프트웨어 인코더 구간으로 바꿔 잇는다 (적은 쪽·많은 쪽 모두). 구간마다 밝기가 다르다.
+    static func testMixedEncoderParts(_ root: URL, _ w: Int, _ h: Int, _ extra: [String: Any], tagged: Bool, software: [Int]) async {
+        let label = "\(w)×\(h) 소프트웨어 \(software.count)/3"
         let luma: [UInt8] = [60, 200, 120]
-        func parts(_ name: String, software: Bool) async throws -> URL {
+        func parts(_ name: String, useSoftware: Bool) async throws -> URL {
             var settings: [String: Any] = [
                 AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: w, AVVideoHeightKey: h,
                 AVVideoCompressionPropertiesKey: extra.merging([AVVideoAllowFrameReorderingKey: false]) { $1 },
             ]
-            if software { settings[AVVideoEncoderSpecificationKey] = [kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder as String: false] }
+            if useSoftware { settings[AVVideoEncoderSpecificationKey] = [kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder as String: false] }
             let url = root.appendingPathComponent(name)
             let sw = try SegmentedWriter(finalURL: url, fileType: .mp4, tracks: [.init(mediaType: .video, settings: settings)], origin: .zero, length: 1)
             let q = DispatchQueue(label: "selftest.mixed")
@@ -213,11 +214,14 @@ enum SelfTest {
             }
         }
         do {
-            let main = try await parts("섞인 인코더 \(w).mp4", software: false)
-            let other = try await parts("소프트웨어 \(w).mp4", software: true)
+            let main = try await parts("섞인 인코더 \(w)-\(software.count).mp4", useSoftware: false)
+            let other = try await parts("소프트웨어 \(w)-\(software.count).mp4", useSoftware: true)
             let odd = main.appendingPathComponent("part-00001.mp4")
-            try FileManager.default.removeItem(at: odd)
-            try FileManager.default.copyItem(at: other.appendingPathComponent("part-00001.mp4"), to: odd)
+            for k in software {
+                let name = "part-0000\(k).mp4"
+                try FileManager.default.removeItem(at: main.appendingPathComponent(name))
+                try FileManager.default.copyItem(at: other.appendingPathComponent(name), to: main.appendingPathComponent(name))
+            }
             try? FileManager.default.removeItem(at: other)
             let first = await avcC(main.appendingPathComponent("part-00000.mp4")), mixed = await avcC(odd)
             guard first != mixed else {
@@ -225,9 +229,9 @@ enum SelfTest {
                 try? FileManager.default.removeItem(at: main)
                 return
             }
-            guard let url = try await SegmentedWriter.recover(main) else { check(false, "섞인 인코더 구간 잇기 \(w)×\(h)"); return }
+            guard let url = try await SegmentedWriter.recover(main) else { check(false, "섞인 인코더 구간 잇기 \(label)"); return }
             let joined = await avcC(url)
-            check(joined == first, "인코더가 섞인 구간도 형식 정보 하나 \(w)×\(h): \(joined.count)")
+            check(joined.count == 1, "인코더가 섞인 구간도 형식 정보 하나 \(label): \(joined.count)")
             let asset = AVURLAsset(url: url)
             let gen = AVAssetImageGenerator(asset: asset)
             gen.requestedTimeToleranceBefore = .zero
@@ -237,11 +241,11 @@ enum SelfTest {
                 if let img = try? await gen.image(at: CMTime(seconds: t, preferredTimescale: 600)).image { seen.append(averageLuma(img)) }
             }
             check(seen.count == 3 && zip(seen, luma).allSatisfy { abs($0 - Double($1)) < 12 },
-                  "섞인 구간의 화면 순서·밝기 유지 \(w)×\(h): \(seen.map { Int($0) })")
+                  "섞인 구간의 화면 순서·밝기 유지 \(label): \(seen.map { Int($0) })")
             let d = (try? await asset.load(.duration).seconds) ?? 0
-            check(abs(d - 3) < 0.1, "섞인 구간을 이은 길이 3초: \(d)")
+            check(abs(d - 3) < 0.1, "섞인 구간을 이은 길이 3초 \(label): \(d)")
         } catch {
-            check(false, "섞인 인코더 구간 \(w)×\(h): \(error.localizedDescription)")
+            check(false, "섞인 인코더 구간 \(label): \(error.localizedDescription)")
         }
     }
 

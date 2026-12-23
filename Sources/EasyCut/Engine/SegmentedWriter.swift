@@ -6,7 +6,7 @@ import VideoToolbox
 /// 일반 mp4는 목차(moov)를 마지막에 한 번만 쓰므로 앱이 강제 종료되면 녹화 전체를 재생할 수 없다.
 /// movieFragmentInterval(조각 쓰기)은 실시간 녹화에서 -11800(-16341)으로 중간에 끊겨 쓰지 않는다.
 /// 대신 구간마다 AVAssetWriter를 새로 열고 닫아, 강제 종료돼도 마감된 구간은 그대로 남게 한다.
-/// 정지하면 구간들을 재인코딩 없이(형식이 다른 구간만 다시 인코딩) 원래 파일 이름 하나로 잇고, 강제 종료로 남은 구간은 다음 실행 때 잇는다.
+/// 정지하면 구간들을 재인코딩 없이(형식이 다른 구간만 다시 인코딩해) 원래 파일 이름 하나로 잇고, 강제 종료로 남은 구간은 다음 실행 때 잇는다.
 ///
 /// 구간 파일은 최종 파일 옆 숨김 폴더 `.<파일 이름>.parts`에 `part-00000.mp4` 식으로 쌓인다.
 /// 녹화 중에는 폴더 안 `lock`을 flock으로 쥐고 있어서(강제 종료되면 OS가 풀어 줌) 다른 실행이 건드리지 않는다.
@@ -287,25 +287,37 @@ final class SegmentedWriter {
         var reencoded: (AVURLAsset, AVAssetTrack)?
     }
 
-    /// 하드웨어 인코더가 바쁘면 macOS가 그 구간만 소프트웨어로 인코딩해 H.264 설정(avcC)이 달라진다.
-    /// 그대로 이으면 형식 정보가 여러 개인 파일이 되어 FFmpeg가 화면을 깨뜨리므로, 수가 적은 쪽 구간만
-    /// 많은 쪽과 같은 형식으로 다시 인코딩한다. 맞추지 못한 구간은 버리지 않고 원래대로 잇는다.
+    /// macOS가 일부 구간만 다른 인코더(하드웨어/소프트웨어)로 인코딩하면 H.264 설정(avcC)이 달라진다.
+    /// 그대로 이으면 형식 정보가 여러 개인 파일이 되어 FFmpeg가 화면을 깨뜨리므로, 다른 구간을 다시 인코딩해
+    /// 한 형식으로 맞춘다. 다시 인코딩할 구간이 적은 형식부터 기준으로 삼고, 못 맞추면 다음 형식을 기준으로 한다.
+    /// 어느 쪽으로도 맞추지 못하면 구간을 버리지 않고 원래대로 잇는다.
     private static func unifyVideoFormat(_ sources: inout [Source], dir: URL, fileType: AVFileType) async {
-        var formats: [Int: Data] = [:]
+        var formats: [(index: Int, track: AVAssetTrack, avcC: Data)] = []
         for (i, src) in sources.enumerated() {
             let video = src.tracks.filter { $0.mediaType == .video }
             guard video.count == 1, let avcC = await avcConfiguration(video[0]) else { continue }
-            formats[i] = avcC
+            formats.append((i, video[0], avcC))
         }
-        let counts = Dictionary(grouping: formats.values, by: { $0 }).mapValues(\.count)
-        guard counts.count > 1, let most = counts.values.max(),
-              let (base, target) = formats.sorted(by: { $0.key < $1.key }).first(where: { counts[$0.value] == most }),
-              let baseTrack = sources[base].tracks.first(where: { $0.mediaType == .video }),
-              let baseFormat = try? await baseTrack.load(.formatDescriptions).first,
+        let groups = Dictionary(grouping: formats, by: \.avcC).values
+            .sorted { ($1.count, $0[0].index) < ($0.count, $1[0].index) }
+        guard groups.count > 1,
               let data = try? Data(contentsOf: dir.appendingPathComponent("parts.json")),
               let saved = (try? JSONDecoder().decode(Manifest.self, from: data))?.videoSettings,
               let settings = (try? PropertyListSerialization.propertyList(from: saved, format: nil)) as? [String: Any] else { return }
 
+        for base in groups {
+            let others = formats.filter { $0.avcC != base[0].avcC }
+            guard let matched = await reencoded(others, like: base[0].track, avcC: base[0].avcC, sources: sources,
+                                                settings: settings, dir: dir, fileType: fileType) else { continue }
+            for (i, video) in matched { sources[i].reencoded = video }
+            return
+        }
+    }
+
+    /// 구간들을 `base`와 같은 형식으로 다시 인코딩한다. 하나라도 맞지 않으면 nil.
+    private static func reencoded(_ parts: [(index: Int, track: AVAssetTrack, avcC: Data)], like base: AVAssetTrack, avcC target: Data,
+                                  sources: [Source], settings: [String: Any], dir: URL, fileType: AVFileType) async -> [Int: (AVURLAsset, AVAssetTrack)]? {
+        guard let baseFormat = try? await base.load(.formatDescriptions).first else { return nil }
         // 디코더는 색 태그가 없는 영상에도 추정한 색 정보를 붙인다. 기준 구간에 없는 태그는 떼야 같은 형식이 나온다.
         let colorTags: [(CFString, CFString)] = [
             (kCMFormatDescriptionExtension_ColorPrimaries, kCVImageBufferColorPrimariesKey),
@@ -317,20 +329,23 @@ final class SegmentedWriter {
             [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder as String: true],
             [kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder as String: false],
         ]
-        for i in formats.keys.sorted() where formats[i] != target {
-            guard let track = sources[i].tracks.first(where: { $0.mediaType == .video }) else { continue }
-            let url = dir.appendingPathComponent(String(format: "unified-%05d.", sources[i].index) + sources[i].asset.url.pathExtension)
+        var result: [Int: (AVURLAsset, AVAssetTrack)] = [:]
+        for part in parts {
+            let source = sources[part.index]
+            let url = dir.appendingPathComponent(String(format: "unified-%05d.", source.index) + source.asset.url.pathExtension)
             for (n, encoder) in encoders.enumerated() {
                 var s = settings
                 s[AVVideoEncoderSpecificationKey] = encoder
-                guard (try? await reencode(sources[i].asset, track, settings: s, removing: untagged, fileType: fileType, to: url)) != nil else { continue }
+                guard (try? await reencode(source.asset, part.track, settings: s, removing: untagged, fileType: fileType, to: url)) != nil else { continue }
                 let asset = AVURLAsset(url: url)
                 guard let t = try? await asset.loadTracks(withMediaType: .video).first, await avcConfiguration(t) == target else { continue }
-                sources[i].reencoded = (asset, t)
+                result[part.index] = (asset, t)
                 encoders.swapAt(0, n)   // 다음 구간은 맞았던 인코더부터
                 break
             }
+            if result[part.index] == nil { return nil }
         }
+        return result
     }
 
     private static func avcConfiguration(_ track: AVAssetTrack) async -> Data? {
@@ -353,7 +368,7 @@ final class SegmentedWriter {
         guard reader.canAdd(output), writer.canApply(outputSettings: settings, forMediaType: .video) else { throw failure }
         reader.add(output)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
-        input.expectsMediaDataInRealTime = false
+        input.expectsMediaDataInRealTime = true   // 녹화 때와 같아야 소프트웨어 인코더도 같은 형식을 만든다
         input.transform = try await track.load(.preferredTransform)
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
         writer.add(input)
