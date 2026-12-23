@@ -174,10 +174,10 @@ struct AIPanel: View {
                         }
                         Spacer()
                         Button("로그인") {
-                            Task { if await link.connect(provider) { ai.needsLogin = false } }
+                            Task { if await link.connect(provider, reauthenticate: true) { ai.needsLogin = false } }
                         }
                         .controlSize(.small)
-                        .disabled(link.state(provider).isWorking)
+                        .disabled(link.connecting)
                     }
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .background(Color.orange.opacity(0.12))
@@ -286,8 +286,8 @@ struct AgentLoginButtons: View {
                 HStack(spacing: 8) {
                     Image(systemName: icon).foregroundStyle(tint)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(L(title)).font(.callout.weight(.semibold))
-                        Text(L(note)).font(.caption2).foregroundStyle(.secondary)
+                        Text(st.isReady ? (p == .claude ? "Claude" : "ChatGPT") : L(title)).font(.callout.weight(.semibold))
+                        Text(L(st.isReady ? (ai.backend == backend ? "연결됨 · 사용 중" : "연결됨 · 이 계정 사용") : note)).font(.caption2).foregroundStyle(.secondary)
                     }
                     Spacer()
                     if st.isWorking { ProgressView().controlSize(.small) }
@@ -297,7 +297,12 @@ struct AgentLoginButtons: View {
                 .padding(.vertical, 4)
             }
             .buttonStyle(.bordered)
-            .disabled(st.isWorking)
+            .disabled(link.connecting || (st.isReady && ai.backend == backend))
+            if st.isReady {
+                Button(L("다시 로그인")) {
+                    Task { if await link.connect(p, reauthenticate: true) { ai.backend = backend; ai.needsLogin = false } }
+                }.controlSize(.small).disabled(link.connecting)
+            }
             switch st {
             case .working(let msg):
                 HStack {
@@ -334,7 +339,7 @@ struct ConnectSheet: View {
                 Image(systemName: "sparkles").foregroundStyle(.purple).font(.title2)
                 Text("AI 계정 연결").font(.title2.bold())
             }
-            Text("버튼 하나로 로그인하면 끝입니다. 필요한 프로그램 설치와 연결은 앱이 알아서 합니다.")
+            Text("ChatGPT 또는 Claude를 선택하세요. 처음 연결하면 기본 브라우저에서 로그인합니다. 이미 연결된 계정은 바로 사용할 수 있습니다.")
                 .font(.callout).foregroundStyle(.secondary)
 
             GroupBox {

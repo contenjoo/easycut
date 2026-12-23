@@ -216,6 +216,7 @@
 "Canvas · 멤피스 등 자유 애니메이션" = "Canvas · Creative animation";
 "ChatGPT · Codex" = "ChatGPT · Codex";
 "ChatGPT 기본 모델" = "ChatGPT default model";
+"ChatGPT 또는 Claude를 선택하세요. 처음 연결하면 기본 브라우저에서 로그인합니다. 이미 연결된 계정은 바로 사용할 수 있습니다." = "Choose ChatGPT or Claude. Sign in through your default browser the first time. Connected accounts are ready to use.";
 "ChatGPT 로그인이 필요합니다" = "ChatGPT login required";
 "ChatGPT 로그인이 필요합니다. [로그인]을 눌러 주세요." = "ChatGPT login required. Click Log In.";
 "ChatGPT로 로그인" = "Log in with ChatGPT";
@@ -441,6 +442,7 @@
 "계정 기본값" = "Account default";
 "계정 연결 관리…" = "Manage Account Connections…";
 "계정 연결 해제" = "Disconnect account";
+"계정 확인 중…" = "Checking account…";
 "계좌번호" = "Account number";
 "곧 녹화 시작" = "Starting soon";
 "공개" = "Public";
@@ -591,6 +593,7 @@
 "다른 앱이 카메라나 마이크를 쓰고 있어 입력이 멈췄습니다." = "Another app is using the camera or microphone, so input has paused.";
 "다른 이름으로 저장…" = "Save As…";
 "다시 고르기…" = "Choose Again…";
+"다시 로그인" = "Sign in again";
 "다시 만들기" = "Rebuild";
 "다시 변환 중…" = "Converting again…";
 "다시 설치" = "Reinstall";
@@ -1051,6 +1054,8 @@
 "연결 완료! 이제 AI 탭에서 말로 편집할 수 있습니다." = "Connected! You can now edit by talking in the AI tab.";
 "연결 해제" = "Disconnect";
 "연결 확인" = "Test connection";
+"연결됨 · 사용 중" = "Connected · In use";
+"연결됨 · 이 계정 사용" = "Connected · Use this account";
 "연결하기" = "Connect";
 "연령 제한 영상이라 받을 수 없습니다." = "This video is age-restricted and can't be downloaded.";
 "열기" = "Reveal";

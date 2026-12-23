@@ -144,8 +144,13 @@ final class AgentLink: ObservableObject {
     // MARK: 상태
 
     func refresh() async {
-        claude = Self.claudeBinary == nil ? .notInstalled : (await Self.claudeLoggedIn() ? .ready : .loggedOut)
-        codex = Self.codexBinary == nil ? .notInstalled : (await Self.codexLoggedIn() ? .ready : .loggedOut)
+        for p in [Provider.claude, .codex] {
+            let before = state(p)
+            guard !before.isWorking else { continue }
+            let installed = (p == .claude ? Self.claudeBinary : Self.codexBinary) != nil
+            let next: State = !installed ? .notInstalled : (await (p == .claude ? Self.claudeLoggedIn() : Self.codexLoggedIn()) ? .ready : .loggedOut)
+            if state(p) == before { set(p, next) }
+        }
     }
 
     func state(_ p: Provider) -> State { p == .claude ? claude : codex }
@@ -156,36 +161,44 @@ final class AgentLink: ObservableObject {
 
     // MARK: 원클릭 연결
 
+    var connecting: Bool { claude.isWorking || codex.isWorking }
+
     /// 설치 → 브라우저 로그인 → 로그인 확인까지 한 번에. 성공하면 true
     @discardableResult
-    func connect(_ p: Provider, requireSubscription: Bool = false) async -> Bool {
-        guard !state(p).isWorking else { return false }
+    func connect(_ p: Provider, requireSubscription: Bool = false, reauthenticate: Bool = false) async -> Bool {
+        guard !connecting else { return false }
+        set(p, .working("계정 확인 중…"))
         do {
             if (p == .claude ? Self.claudeBinary : Self.codexBinary) == nil {
                 set(p, .working(p == .claude ? "Claude Code 설치 중…" : "Codex 설치 중…"))
                 try await (p == .claude ? Self.installClaude() : Self.installCodex())
             }
-            if await (requireSubscription ? Self.subscriptionLoggedIn(p) : (p == .claude ? Self.claudeLoggedIn() : Self.codexLoggedIn())) {
+            if !reauthenticate, await (requireSubscription ? Self.subscriptionLoggedIn(p) : (p == .claude ? Self.claudeLoggedIn() : Self.codexLoggedIn())) {
                 set(p, .ready)
                 return true
             }
             set(p, .working("브라우저에서 로그인을 마쳐 주세요…"))
-            try await login(p, requireSubscription: requireSubscription)
+            try await login(p, requireSubscription: requireSubscription, reauthenticate: reauthenticate)
             set(p, .ready)
             return true
         } catch {
-            set(p, .failed(error.localizedDescription))
+            if reauthenticate, await (p == .claude ? Self.claudeLoggedIn() : Self.codexLoggedIn()) {
+                set(p, .ready)
+            } else {
+                set(p, .failed(error.localizedDescription))
+            }
             return false
         }
     }
 
     func cancelLogin() {
-        loginProcess?.terminate()
+        if let proc = loginProcess, proc.isRunning { proc.terminate() }
         loginProcess = nil
     }
 
     /// OpenAI API 키로 Codex 로그인
     func connectCodexWithKey(_ key: String) async -> Bool {
+        guard !connecting else { return false }
         do {
             if Self.codexBinary == nil {
                 codex = .working("Codex 설치 중…")
@@ -204,7 +217,7 @@ final class AgentLink: ObservableObject {
     }
 
     /// 로그인 명령을 띄우고(브라우저가 열림) 로그인될 때까지 기다린다 (최대 5분)
-    private func login(_ p: Provider, requireSubscription: Bool = false) async throws {
+    private func login(_ p: Provider, requireSubscription: Bool, reauthenticate: Bool) async throws {
         guard let bin = p == .claude ? Self.claudeBinary : Self.codexBinary else { throw MediaError.failed("설치를 확인할 수 없습니다.") }
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: bin)
@@ -220,7 +233,7 @@ final class AgentLink: ObservableObject {
         out.fileHandleForReading.readabilityHandler = { [weak self] h in
             let s = String(decoding: h.availableData, as: UTF8.self)
             guard let r = s.range(of: #"https://[^\s"'<>]+"#, options: .regularExpression), let u = URL(string: String(s[r])) else { return }
-            Task { @MainActor in if self?.loginURL == nil { self?.loginURL = u } }
+            Task { @MainActor in if self?.loginProcess === proc, self?.loginURL == nil { self?.loginURL = u } }
         }
         try proc.run()
         loginProcess = proc
@@ -233,11 +246,13 @@ final class AgentLink: ObservableObject {
         let deadline = Date().addingTimeInterval(300)
         while Date() < deadline {
             try await Task.sleep(nanoseconds: 2_000_000_000)
+            guard loginProcess === proc else { throw MediaError.failed("로그인을 취소했습니다.") }
+            if reauthenticate && proc.isRunning { continue }
+            if reauthenticate && proc.terminationStatus != 0 { throw MediaError.failed("로그인을 마치지 못했습니다. 다시 눌러 주세요.") }
             if await (requireSubscription ? Self.subscriptionLoggedIn(p) : (p == .claude ? Self.claudeLoggedIn() : Self.codexLoggedIn())) { return }
             if !proc.isRunning, proc.terminationStatus != 0 {
                 throw MediaError.failed("로그인을 마치지 못했습니다. 다시 눌러 주세요.")
             }
-            if loginProcess == nil { throw MediaError.failed("로그인을 취소했습니다.") }
         }
         throw MediaError.failed("로그인 시간이 초과되었습니다. 다시 눌러 주세요.")
     }

@@ -144,6 +144,7 @@ pub struct Ai {
     run_id: AtomicU64,
     claude: Mutex<AgentState>,
     codex: Mutex<AgentState>,
+    login_lock: Mutex<()>,
     login_child: Mutex<Option<Child>>,
     login_url: Mutex<Option<String>>,
 }
@@ -159,6 +160,7 @@ impl Default for Ai {
             run_id: AtomicU64::new(0),
             claude: Mutex::new(AgentState::Unknown),
             codex: Mutex::new(AgentState::Unknown),
+            login_lock: Mutex::default(),
             login_child: Mutex::default(),
             login_url: Mutex::default(),
         }
@@ -774,7 +776,7 @@ fn agent_bin_dir() -> PathBuf {
 
 pub fn claude_binary() -> Option<PathBuf> {
     let h = home();
-    let mut c = vec![h.join(".local/bin").join(tools::exe("claude")), h.join(".claude/local").join(tools::exe("claude"))];
+    let mut c = vec![agent_bin_dir().join(tools::exe("claude")), h.join(".local/bin").join(tools::exe("claude")), h.join(".claude/local").join(tools::exe("claude"))];
     if cfg!(windows) {
         if let Some(appdata) = std::env::var_os("APPDATA") {
             c.push(PathBuf::from(appdata).join("npm").join("claude.cmd"));
@@ -860,6 +862,10 @@ pub fn run(bin: &Path, args: &[&str], stdin: Option<&str>, timeout: Duration) ->
     (code, o.join().unwrap_or_default() + &e.join().unwrap_or_default())
 }
 
+fn provider_logged_in(codex: bool) -> bool {
+    if codex { codex_logged_in() } else { claude_logged_in() }
+}
+
 fn claude_logged_in() -> bool {
     let Some(bin) = claude_binary() else { return false };
     let (code, out) = run(&bin, &["auth", "status", "--json"], None, Duration::from_secs(30));
@@ -902,41 +908,43 @@ fn set_state(app: &AppHandle, codex: bool, s: AgentState) {
 }
 
 pub fn refresh_agents(app: &AppHandle) {
-    let c = if claude_binary().is_none() { AgentState::NotInstalled } else if claude_logged_in() { AgentState::Ready } else { AgentState::LoggedOut };
-    let x = if codex_binary().is_none() { AgentState::NotInstalled } else if codex_logged_in() { AgentState::Ready } else { AgentState::LoggedOut };
-    if !matches!(*agent_state(app, false).lock().unwrap(), AgentState::Working(_)) {
-        *agent_state(app, false).lock().unwrap() = c;
-    }
-    if !matches!(*agent_state(app, true).lock().unwrap(), AgentState::Working(_)) {
-        *agent_state(app, true).lock().unwrap() = x;
+    for codex in [false, true] {
+        let state = agent_state(app, codex);
+        let before = state.lock().unwrap().clone();
+        if matches!(before, AgentState::Working(_)) { continue; }
+        let installed = if codex { codex_binary() } else { claude_binary() };
+        let next = if installed.is_none() { AgentState::NotInstalled }
+            else if provider_logged_in(codex) { AgentState::Ready }
+            else { AgentState::LoggedOut };
+        let mut current = state.lock().unwrap();
+        if *current == before { *current = next; }
     }
     emit_agents(app);
 }
 
 /// 설치 → 로그인 → 확인. 성공하면 연결 방식을 그 계정으로 바꾼다
-pub fn connect(app: &AppHandle, codex: bool) -> Result<(), String> {
-    connect_inner(app, codex, false)
+pub fn connect(app: &AppHandle, codex: bool, reauthenticate: bool) -> Result<(), String> {
+    connect_inner(app, codex, false, reauthenticate)
 }
 
 pub fn connect_subscription(app: &AppHandle, codex: bool) -> Result<(), String> {
-    connect_inner(app, codex, true)
+    connect_inner(app, codex, true, false)
 }
 
-fn connect_inner(app: &AppHandle, codex: bool, subscription: bool) -> Result<(), String> {
-    if matches!(*agent_state(app, codex).lock().unwrap(), AgentState::Working(_)) {
-        return Err("이미 진행 중입니다".into());
-    }
+fn connect_inner(app: &AppHandle, codex: bool, subscription: bool, reauthenticate: bool) -> Result<(), String> {
+    let _login = ai(app).login_lock.try_lock().map_err(|_| "이미 진행 중입니다")?;
+    set_state(app, codex, AgentState::Working("계정 확인 중…".into()));
     let r = (|| {
         let installed = if codex { codex_binary() } else { claude_binary() };
         if installed.is_none() {
             set_state(app, codex, AgentState::Working(if codex { "Codex 설치 중…" } else { "Claude Code 설치 중…" }.into()));
             if codex { install_codex()? } else { install_claude()? }
         }
-        if if subscription { subscription_logged_in(codex) } else if codex { codex_logged_in() } else { claude_logged_in() } {
+        if !reauthenticate && (if subscription { subscription_logged_in(codex) } else { provider_logged_in(codex) }) {
             return Ok(());
         }
         set_state(app, codex, AgentState::Working("브라우저에서 로그인을 마쳐 주세요…".into()));
-        login(app, codex, subscription)
+        login(app, codex, subscription, reauthenticate)
     })();
     match r {
         Ok(()) => {
@@ -953,7 +961,11 @@ fn connect_inner(app: &AppHandle, codex: bool, subscription: bool) -> Result<(),
             Ok(())
         }
         Err(e) => {
-            set_state(app, codex, AgentState::Failed(e.clone()));
+            if reauthenticate && provider_logged_in(codex) {
+                set_state(app, codex, AgentState::Ready);
+            } else {
+                set_state(app, codex, AgentState::Failed(e.clone()));
+            }
             Err(e)
         }
     }
@@ -965,7 +977,7 @@ pub fn cancel_login(app: &AppHandle) {
     }
 }
 
-fn login(app: &AppHandle, codex: bool, subscription: bool) -> Result<(), String> {
+fn login(app: &AppHandle, codex: bool, subscription: bool, reauthenticate: bool) -> Result<(), String> {
     let bin = if codex { codex_binary() } else { claude_binary() }.ok_or("설치를 확인할 수 없습니다.")?;
     let args: &[&str] = if codex { &["login"] } else { &["auth", "login", "--claudeai"] };
     let mut child = agent_command(&bin)
@@ -999,15 +1011,18 @@ fn login(app: &AppHandle, codex: bool, subscription: bool) -> Result<(), String>
     let deadline = Instant::now() + Duration::from_secs(300);
     let result = loop {
         std::thread::sleep(Duration::from_secs(2));
-        if if subscription { subscription_logged_in(codex) } else if codex { codex_logged_in() } else { claude_logged_in() } {
-            break Ok(());
-        }
+
         let mut guard = ai(app).login_child.lock().unwrap();
         let Some(c) = guard.as_mut() else { break Err("로그인을 취소했습니다.".to_string()) };
-        if let Ok(Some(s)) = c.try_wait() {
-            if !s.success() {
-                break Err("로그인을 마치지 못했습니다. 다시 눌러 주세요.".into());
-            }
+        let exited = c.try_wait().ok().flatten();
+        drop(guard);
+        if exited.is_some_and(|s| !s.success()) {
+            break Err("로그인을 마치지 못했습니다. 다시 눌러 주세요.".into());
+        }
+        // Reauthentication must not accept the previous session as a new login.
+        if (!reauthenticate || exited.is_some()) &&
+            (if subscription { subscription_logged_in(codex) } else { provider_logged_in(codex) }) {
+            break Ok(());
         }
         if Instant::now() > deadline {
             break Err("로그인 시간이 초과되었습니다. 다시 눌러 주세요.".into());
@@ -1022,6 +1037,7 @@ fn login(app: &AppHandle, codex: bool, subscription: bool) -> Result<(), String>
 
 /// OpenAI API 키로 Codex 로그인
 pub fn connect_codex_with_key(app: &AppHandle, key: &str) -> Result<(), String> {
+    let _login = ai(app).login_lock.try_lock().map_err(|_| "이미 진행 중입니다")?;
     let r = (|| {
         if codex_binary().is_none() {
             set_state(app, true, AgentState::Working("Codex 설치 중…".into()));
@@ -1058,12 +1074,35 @@ fn tail(s: &str, n: usize) -> String {
 
 /// Claude Code 공식 설치 스크립트
 fn install_claude() -> Result<(), String> {
-    let (code, out) = if cfg!(windows) {
-        let ps = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or("C:\\Windows".into())).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe");
-        run(&ps, &["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "irm https://claude.ai/install.ps1 | iex"], None, Duration::from_secs(600))
-    } else {
-        run(Path::new("/bin/bash"), &["-c", "curl -fsSL https://claude.ai/install.sh | bash"], None, Duration::from_secs(600))
-    };
+    if cfg!(windows) {
+        // Same release manifest as Anthropic's install.ps1, without a PowerShell dependency.
+        let base = "https://downloads.claude.ai/claude-code-releases";
+        let platform = if cfg!(target_arch = "aarch64") { "win32-arm64" } else { "win32-x64" };
+        let dir = agent_bin_dir();
+        let metadata = dir.join("claude-metadata.tmp");
+        let read = |url: &str| -> Result<String, String> {
+            update::download(url, &metadata)?;
+            let data = std::fs::read_to_string(&metadata);
+            let _ = std::fs::remove_file(&metadata);
+            data.map_err(|e| e.to_string())
+        };
+        let version = read(&format!("{base}/latest"))?;
+        let version = version.trim();
+        if version.split('.').count() != 3 || !version.split('.').all(|v| !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit())) {
+            return Err("Claude Code 버전을 확인하지 못했습니다.".into());
+        }
+        let manifest: Value = serde_json::from_str(&read(&format!("{base}/{version}/manifest.json"))?)
+            .map_err(|_| "Claude Code 설치 정보를 확인하지 못했습니다.")?;
+        let expected = manifest["platforms"][platform]["checksum"].as_str().ok_or("Claude Code 체크섬이 없습니다.")?;
+        let tmp = dir.join("claude.download");
+        update::download(&format!("{base}/{version}/{platform}/claude.exe"), &tmp)?;
+        if !update::sha256_hex(&tmp).is_ok_and(|hash| hash.eq_ignore_ascii_case(expected)) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err("Claude Code 설치 파일 검증에 실패했습니다.".into());
+        }
+        return std::fs::rename(tmp, dir.join("claude.exe")).map_err(|e| e.to_string());
+    }
+    let (code, out) = run(Path::new("/bin/bash"), &["-c", "curl -fsSL https://claude.ai/install.sh | bash"], None, Duration::from_secs(600));
     if code != 0 || claude_binary().is_none() {
         return Err(format!("Claude Code를 설치하지 못했습니다. 인터넷 연결을 확인하세요.\n{}", tail(&out, 200)));
     }
