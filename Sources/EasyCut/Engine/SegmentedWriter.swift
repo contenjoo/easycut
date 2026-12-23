@@ -1,11 +1,12 @@
 import AVFoundation
+import VideoToolbox
 
 /// 녹화 파일 하나를 일정 길이(기본 30초)마다 끊어, 구간마다 정상 마감된 파일로 쓴다.
 ///
 /// 일반 mp4는 목차(moov)를 마지막에 한 번만 쓰므로 앱이 강제 종료되면 녹화 전체를 재생할 수 없다.
 /// movieFragmentInterval(조각 쓰기)은 실시간 녹화에서 -11800(-16341)으로 중간에 끊겨 쓰지 않는다.
 /// 대신 구간마다 AVAssetWriter를 새로 열고 닫아, 강제 종료돼도 마감된 구간은 그대로 남게 한다.
-/// 정지하면 구간들을 재인코딩 없이 원래 파일 이름 하나로 잇고, 강제 종료로 남은 구간은 다음 실행 때 잇는다.
+/// 정지하면 구간들을 재인코딩 없이(형식이 다른 구간만 다시 인코딩) 원래 파일 이름 하나로 잇고, 강제 종료로 남은 구간은 다음 실행 때 잇는다.
 ///
 /// 구간 파일은 최종 파일 옆 숨김 폴더 `.<파일 이름>.parts`에 `part-00000.mp4` 식으로 쌓인다.
 /// 녹화 중에는 폴더 안 `lock`을 flock으로 쥐고 있어서(강제 종료되면 OS가 풀어 줌) 다른 실행이 건드리지 않는다.
@@ -48,6 +49,8 @@ final class SegmentedWriter {
         let writer: AVAssetWriter
         let inputs: [AVAssetWriterInput]
         var samples = 0
+        /// 구간 첫머리에 직전 프레임을 다시 넣은 영상 트랙
+        var seeded: Set<Int> = []
         init(index: Int, writer: AVAssetWriter, inputs: [AVAssetWriterInput]) {
             self.index = index; self.writer = writer; self.inputs = inputs
         }
@@ -57,6 +60,8 @@ final class SegmentedWriter {
         var final: String
         var fileType: String
         var length: Double
+        /// 영상 인코딩 설정(plist). 형식이 다른 구간을 다시 인코딩할 때 쓴다. 이전 버전이 남긴 폴더에는 없다.
+        var videoSettings: Data?
     }
 
     static func partsDir(for finalURL: URL) -> URL {
@@ -73,7 +78,10 @@ final class SegmentedWriter {
         let fm = FileManager.default
         try? fm.removeItem(at: partsDir)
         try fm.createDirectory(at: partsDir, withIntermediateDirectories: true)
-        let manifest = Manifest(final: finalURL.lastPathComponent, fileType: fileType.rawValue, length: length)
+        let video = tracks.first { $0.mediaType == .video }.flatMap {
+            try? PropertyListSerialization.data(fromPropertyList: $0.settings as NSDictionary, format: .binary, options: 0)
+        }
+        let manifest = Manifest(final: finalURL.lastPathComponent, fileType: fileType.rawValue, length: length, videoSettings: video)
         try JSONEncoder().encode(manifest).write(to: partsDir.appendingPathComponent("parts.json"), options: .atomic)
         let fd = Darwin.open(partsDir.appendingPathComponent("lock").path, O_RDWR | O_CREAT, 0o644)
         if fd >= 0, flock(fd, LOCK_EX | LOCK_NB) == 0 { lockFD = fd } else if fd >= 0 { Darwin.close(fd) }
@@ -129,7 +137,7 @@ final class SegmentedWriter {
         open[k] = p
         // 화면이 멈춰 있어도 새 구간이 검은 화면으로 시작하지 않게 직전 프레임을 구간 첫머리에 다시 넣는다
         for (i, sb) in lastFrame where sb.presentationTimeStamp < start {
-            if let seed = Self.retimed(sb, to: start), inputs[i].isReadyForMoreMediaData, inputs[i].append(seed) { p.samples += 1 }
+            if let seed = Self.retimed(sb, to: start), inputs[i].isReadyForMoreMediaData, inputs[i].append(seed) { p.samples += 1; p.seeded.insert(i) }
         }
         return p
     }
@@ -141,7 +149,11 @@ final class SegmentedWriter {
         guard let p = part(k) else { return error == nil ? .dropped : .failed }
         let input = p.inputs[i]
         guard input.isReadyForMoreMediaData else { return .dropped }
-        guard input.append(sb) else { record(p.writer.error); return .failed }
+        // 구간 경계와 정확히 같은 시각의 프레임은 첫머리에 넣은 직전 프레임과 시각이 겹쳐 쓰기가 실패하므로 1ms 늦춘다
+        let start = boundary(k)
+        let sample = p.seeded.contains(i) && pts <= start
+            ? Self.retimed(sb, to: start + CMTime(value: 1, timescale: 1000)) ?? sb : sb
+        guard input.append(sample) else { record(p.writer.error); return .failed }
         p.samples += 1
         if tracks[i].mediaType == .video {
             lastFrame[i] = sb
@@ -228,7 +240,7 @@ final class SegmentedWriter {
     // MARK: 잇기·복구
 
     /// 구간 파일들을 시각 순서대로 이어 `url`에 쓴다. 재생할 수 없는 구간(강제 종료 때 쓰던 것)은 건너뛴다.
-    /// 영상은 재인코딩 없이 옮기고, 소리는 구간마다 다시 시작한 AAC의 이음매가 남지 않도록 한 번 풀어 다시 압축한다.
+    /// 영상은 재인코딩 없이 옮기고(인코더 설정이 다른 구간만 예외), 소리는 구간마다 다시 시작한 AAC의 이음매가 남지 않도록 한 번 풀어 다시 압축한다.
     /// AVMutableComposition으로 내보내면 편집 목록(edit list)이 구간마다 생겨 FFmpeg가 프레임 시각을 잘못 읽으므로 쓰지 않는다.
     /// 쓴 길이(초)를 돌려준다.
     @discardableResult
@@ -250,6 +262,7 @@ final class SegmentedWriter {
             usable.append(Source(index: k, asset: asset, tracks: ts, duration: d))
         }
         guard !usable.isEmpty else { throw NoUsableParts() }
+        await unifyVideoFormat(&usable, dir: dir, fileType: fileType)
 
         try? fm.removeItem(at: url)
         // 구간이 하나여도 그대로 옮기지 않는다. 화면이 멈춰 있으면 구간 파일의 영상 트랙이
@@ -270,6 +283,97 @@ final class SegmentedWriter {
         let asset: AVURLAsset
         let tracks: [AVAssetTrack]
         let duration: CMTime
+        /// 형식을 맞추려고 다시 인코딩한 영상 (있으면 원래 영상 트랙 대신 쓴다)
+        var reencoded: (AVURLAsset, AVAssetTrack)?
+    }
+
+    /// 하드웨어 인코더가 바쁘면 macOS가 그 구간만 소프트웨어로 인코딩해 H.264 설정(avcC)이 달라진다.
+    /// 그대로 이으면 형식 정보가 여러 개인 파일이 되어 FFmpeg가 화면을 깨뜨리므로, 수가 적은 쪽 구간만
+    /// 많은 쪽과 같은 형식으로 다시 인코딩한다. 맞추지 못한 구간은 버리지 않고 원래대로 잇는다.
+    private static func unifyVideoFormat(_ sources: inout [Source], dir: URL, fileType: AVFileType) async {
+        var formats: [Int: Data] = [:]
+        for (i, src) in sources.enumerated() {
+            let video = src.tracks.filter { $0.mediaType == .video }
+            guard video.count == 1, let avcC = await avcConfiguration(video[0]) else { continue }
+            formats[i] = avcC
+        }
+        let counts = Dictionary(grouping: formats.values, by: { $0 }).mapValues(\.count)
+        guard counts.count > 1, let most = counts.values.max(),
+              let (base, target) = formats.sorted(by: { $0.key < $1.key }).first(where: { counts[$0.value] == most }),
+              let baseTrack = sources[base].tracks.first(where: { $0.mediaType == .video }),
+              let baseFormat = try? await baseTrack.load(.formatDescriptions).first,
+              let data = try? Data(contentsOf: dir.appendingPathComponent("parts.json")),
+              let saved = (try? JSONDecoder().decode(Manifest.self, from: data))?.videoSettings,
+              let settings = (try? PropertyListSerialization.propertyList(from: saved, format: nil)) as? [String: Any] else { return }
+
+        // 디코더는 색 태그가 없는 영상에도 추정한 색 정보를 붙인다. 기준 구간에 없는 태그는 떼야 같은 형식이 나온다.
+        let colorTags: [(CFString, CFString)] = [
+            (kCMFormatDescriptionExtension_ColorPrimaries, kCVImageBufferColorPrimariesKey),
+            (kCMFormatDescriptionExtension_TransferFunction, kCVImageBufferTransferFunctionKey),
+            (kCMFormatDescriptionExtension_YCbCrMatrix, kCVImageBufferYCbCrMatrixKey),
+        ]
+        let untagged = colorTags.filter { CMFormatDescriptionGetExtension(baseFormat, extensionKey: $0.0) == nil }.map(\.1)
+        var encoders: [[String: Any]] = [
+            [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder as String: true],
+            [kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder as String: false],
+        ]
+        for i in formats.keys.sorted() where formats[i] != target {
+            guard let track = sources[i].tracks.first(where: { $0.mediaType == .video }) else { continue }
+            let url = dir.appendingPathComponent(String(format: "unified-%05d.", sources[i].index) + sources[i].asset.url.pathExtension)
+            for (n, encoder) in encoders.enumerated() {
+                var s = settings
+                s[AVVideoEncoderSpecificationKey] = encoder
+                guard (try? await reencode(sources[i].asset, track, settings: s, removing: untagged, fileType: fileType, to: url)) != nil else { continue }
+                let asset = AVURLAsset(url: url)
+                guard let t = try? await asset.loadTracks(withMediaType: .video).first, await avcConfiguration(t) == target else { continue }
+                sources[i].reencoded = (asset, t)
+                encoders.swapAt(0, n)   // 다음 구간은 맞았던 인코더부터
+                break
+            }
+        }
+    }
+
+    private static func avcConfiguration(_ track: AVAssetTrack) async -> Data? {
+        guard let fd = try? await track.load(.formatDescriptions).first,
+              let atoms = CMFormatDescriptionGetExtension(fd, extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) as? [String: Any]
+        else { return nil }
+        return atoms["avcC"] as? Data
+    }
+
+    /// 영상 트랙 하나를 프레임 시각 그대로 다시 인코딩한다
+    private static func reencode(_ asset: AVAsset, _ track: AVAssetTrack, settings: [String: Any], removing colorTags: [CFString],
+                                 fileType: AVFileType, to url: URL) async throws {
+        try? FileManager.default.removeItem(at: url)
+        let reader = try AVAssetReader(asset: asset)
+        // 픽셀 형식을 지정하지 않아 원본의 색 범위를 그대로 둔다
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any]()])
+        output.alwaysCopiesSampleData = false
+        let writer = try AVAssetWriter(outputURL: url, fileType: fileType)
+        let failure = MediaError.failed(L("녹화 구간을 이어 붙이지 못했습니다."))
+        guard reader.canAdd(output), writer.canApply(outputSettings: settings, forMediaType: .video) else { throw failure }
+        reader.add(output)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        input.expectsMediaDataInRealTime = false
+        input.transform = try await track.load(.preferredTransform)
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
+        writer.add(input)
+        guard reader.startReading(), writer.startWriting() else { throw reader.error ?? writer.error ?? failure }
+        writer.startSession(atSourceTime: .zero)
+        while let sb = output.copyNextSampleBuffer() {
+            guard let pixels = sb.imageBuffer, sb.presentationTimeStamp.isValid else { continue }
+            colorTags.forEach { CVBufferRemoveAttachment(pixels, $0) }
+            while !input.isReadyForMoreMediaData, writer.status == .writing { try await Task.sleep(nanoseconds: 2_000_000) }
+            guard writer.status == .writing, adaptor.append(pixels, withPresentationTime: sb.presentationTimeStamp) else {
+                reader.cancelReading()
+                let e = writer.error ?? failure
+                writer.cancelWriting()
+                throw e
+            }
+        }
+        guard reader.status == .completed else { writer.cancelWriting(); throw reader.error ?? failure }
+        input.markAsFinished()
+        await writer.finishWriting()
+        guard writer.status == .completed else { throw writer.error ?? failure }
     }
 
     private static func remux(_ sources: [Source], length: Double, fileType: AVFileType, into url: URL) async throws -> Double {
@@ -287,7 +391,11 @@ final class SegmentedWriter {
                 ordinal[t.mediaType] = n + 1
                 let key = "\(t.mediaType.rawValue)-\(n)"
                 if lanes[key] == nil { order.append(key) }
-                lanes[key, default: []].append((offset, src.asset, t))
+                if t.mediaType == .video, let (asset, track) = src.reencoded {
+                    lanes[key, default: []].append((offset, asset, track))
+                } else {
+                    lanes[key, default: []].append((offset, src.asset, t))
+                }
             }
         }
 

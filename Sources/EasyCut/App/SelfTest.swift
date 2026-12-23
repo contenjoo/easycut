@@ -1,4 +1,5 @@
 import AVFoundation
+import VideoToolbox
 import AppKit
 import SwiftUI
 
@@ -131,6 +132,13 @@ enum SelfTest {
             check(false, "짧은 녹화 정지: \(error.localizedDescription)")
         }
 
+        // 1-2) 한 구간만 다른 인코더(소프트웨어)로 저장돼도 형식 정보 하나로 이어져야 한다
+        for (w, h, extra) in [(320, 240, [:] as [String: Any]),
+                              (1920, 1080, [AVVideoAverageBitRateKey: 12_000_000, AVVideoExpectedSourceFrameRateKey: 60,
+                                            AVVideoMaxKeyFrameIntervalKey: 120, AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel])] {
+            await testMixedEncoderParts(root, w, h, extra, tagged: w == 1920)
+        }
+
         // 2) 강제 종료: 마감된 구간(0~2초)만 남고, 쓰던 구간은 망가진 채 남는다
         let crashed = root.appendingPathComponent("녹화 카메라.mp4")
         do {
@@ -164,6 +172,76 @@ enum SelfTest {
             }
         } catch {
             check(false, "강제 종료 복구: \(error.localizedDescription)")
+        }
+    }
+
+    /// 하드웨어 구간 2개 사이에 소프트웨어로 인코딩한 구간을 끼워 넣고 잇는다. 구간마다 밝기가 다르다.
+    static func testMixedEncoderParts(_ root: URL, _ w: Int, _ h: Int, _ extra: [String: Any], tagged: Bool) async {
+        let luma: [UInt8] = [60, 200, 120]
+        func parts(_ name: String, software: Bool) async throws -> URL {
+            var settings: [String: Any] = [
+                AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: w, AVVideoHeightKey: h,
+                AVVideoCompressionPropertiesKey: extra.merging([AVVideoAllowFrameReorderingKey: false]) { $1 },
+            ]
+            if software { settings[AVVideoEncoderSpecificationKey] = [kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder as String: false] }
+            let url = root.appendingPathComponent(name)
+            let sw = try SegmentedWriter(finalURL: url, fileType: .mp4, tracks: [.init(mediaType: .video, settings: settings)], origin: .zero, length: 1)
+            let q = DispatchQueue(label: "selftest.mixed")
+            for i in 0..<90 {
+                guard let pb = makeGrayPixelBuffer(w, h, luma[i / 30]) else { continue }
+                if tagged {   // 화면 녹화 프레임처럼 색 정보를 붙인다
+                    CVBufferSetAttachment(pb, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
+                    CVBufferSetAttachment(pb, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2, .shouldPropagate)
+                    CVBufferSetAttachment(pb, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
+                }
+                guard let sb = makeVideoBuffer(pb, at: Double(i) / 30) else { continue }
+                for _ in 0..<500 {
+                    if q.sync(execute: { sw.append(sb, track: 0) }) != .dropped { break }
+                    usleep(2000)
+                }
+            }
+            q.sync { sw.tick(now: CMTime(seconds: 5.1, preferredTimescale: 600)) }
+            try? await Task.sleep(nanoseconds: 1_000_000_000)   // 마감 중인 구간 쓰기가 끝나길 기다림
+            q.sync { sw.cancelOpen() }
+            return SegmentedWriter.partsDir(for: url)
+        }
+        func avcC(_ url: URL) async -> [Data] {
+            guard let t = try? await AVURLAsset(url: url).loadTracks(withMediaType: .video).first,
+                  let fds = try? await t.load(.formatDescriptions) else { return [] }
+            return fds.compactMap {
+                (CMFormatDescriptionGetExtension($0, extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) as? [String: Any])?["avcC"] as? Data
+            }
+        }
+        do {
+            let main = try await parts("섞인 인코더 \(w).mp4", software: false)
+            let other = try await parts("소프트웨어 \(w).mp4", software: true)
+            let odd = main.appendingPathComponent("part-00001.mp4")
+            try FileManager.default.removeItem(at: odd)
+            try FileManager.default.copyItem(at: other.appendingPathComponent("part-00001.mp4"), to: odd)
+            try? FileManager.default.removeItem(at: other)
+            let first = await avcC(main.appendingPathComponent("part-00000.mp4")), mixed = await avcC(odd)
+            guard first != mixed else {
+                print("  (이 Mac에서는 두 인코더 설정이 같아 섞인 구간 검사를 건너뜀)")
+                try? FileManager.default.removeItem(at: main)
+                return
+            }
+            guard let url = try await SegmentedWriter.recover(main) else { check(false, "섞인 인코더 구간 잇기 \(w)×\(h)"); return }
+            let joined = await avcC(url)
+            check(joined == first, "인코더가 섞인 구간도 형식 정보 하나 \(w)×\(h): \(joined.count)")
+            let asset = AVURLAsset(url: url)
+            let gen = AVAssetImageGenerator(asset: asset)
+            gen.requestedTimeToleranceBefore = .zero
+            gen.requestedTimeToleranceAfter = .zero
+            var seen: [Double] = []
+            for t in [0.5, 1.5, 2.5] {
+                if let img = try? await gen.image(at: CMTime(seconds: t, preferredTimescale: 600)).image { seen.append(averageLuma(img)) }
+            }
+            check(seen.count == 3 && zip(seen, luma).allSatisfy { abs($0 - Double($1)) < 12 },
+                  "섞인 구간의 화면 순서·밝기 유지 \(w)×\(h): \(seen.map { Int($0) })")
+            let d = (try? await asset.load(.duration).seconds) ?? 0
+            check(abs(d - 3) < 0.1, "섞인 구간을 이은 길이 3초: \(d)")
+        } catch {
+            check(false, "섞인 인코더 구간 \(w)×\(h): \(error.localizedDescription)")
         }
     }
 
